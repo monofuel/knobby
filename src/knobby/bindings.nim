@@ -32,8 +32,19 @@ const
   StreamDeckDemoBrightness* = 30
   SteamAppIdVariable = "SteamAppId="
   GameMediaRole = "game"
-  ChromiumAppNames = ["google chrome", "chrome", "chromium"]
-  ChromiumChannels = [" stable", " beta", " dev", " unstable", " canary"]
+  FirefoxExecutables = ["firefox", "firefox-bin", "firefox-esr", "firefox-nightly",
+    "firefox-devedition", "firefox-developer-edition"]
+  ChromeExecutables = ["chrome", "google-chrome", "google-chrome-stable",
+    "google-chrome-beta", "google-chrome-dev", "google-chrome-unstable", "google-chrome-canary",
+    "chrome-stable", "chrome-beta", "chrome-dev", "chrome-unstable", "chrome-canary"]
+  ChromiumExecutables = ["chromium", "chromium-bin", "chromium-browser", "chromium-stable",
+    "chromium-beta", "chromium-dev", "chromium-unstable", "chromium-browser-beta", "chromium-browser-dev"]
+
+proc browserExecutable(processBinary: string): string =
+  ## Normalize exact browser basenames, including Nix's hidden wrapped executables.
+  result = processBinary.extractFilename().toLowerAscii()
+  if result.startsWith(".") and result.endsWith("-wrapped"):
+    result = result[1 ..< result.len - "-wrapped".len]
 
 proc buttonBinding*(note: int): ButtonBinding =
   ## Look up a physical button's compiled action, including unassigned inputs.
@@ -58,24 +69,23 @@ proc isSteamGame*(processId: string): bool =
     raise
   result = environ.startsWith(SteamAppIdVariable) or ("\0" & SteamAppIdVariable) in environ
 
-proc matchesAudioTarget*(appName, mediaRole: string, steamGame: bool,
+proc matchesAudioTarget*(appName, processBinary, mediaRole: string, steamGame: bool,
     appNames: openArray[string], includeGames: bool): bool =
-  ## Match an application or game stream against one compiled fader target.
-  let lowerApp = appName.toLowerAscii()
+  ## Require recognized executables for browsers, retaining existing music and game matching.
+  let
+    lowerApp = appName.toLowerAscii()
+    executable = browserExecutable(processBinary)
   for name in appNames:
     let lowerName = name.toLowerAscii()
-    if lowerName in ChromiumAppNames:
-      var browser = lowerApp.replace('-', ' ').splitWhitespace().join(" ")
-      for channel in ChromiumChannels:
-        if browser.endsWith(channel):
-          browser.setLen(browser.len - channel.len)
-          break
-      if lowerName == "chromium" and browser == "chromium browser":
-        return true
-      if browser == lowerName:
-        return true
-    elif lowerName in lowerApp:
-      return true
+    case lowerName
+    of "firefox":
+      if executable in FirefoxExecutables: return true
+    of "google chrome", "chrome":
+      if executable in ChromeExecutables: return true
+    of "chromium":
+      if executable in ChromiumExecutables: return true
+    else:
+      if lowerName in lowerApp: return true
   result = includeGames and (steamGame or mediaRole.toLowerAscii() == GameMediaRole)
 
 proc bindingCatalog*(): JsonNode =

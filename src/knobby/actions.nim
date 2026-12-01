@@ -61,23 +61,24 @@ proc setMasterVolume(percent: int) =
 
 proc streamMatches*(stream: AudioOutputStream, appNames: openArray[string],
     includeGames: bool): bool =
-  ## Report whether a stream is targeted by an app fader binding: by app name,
-  ## by being a Steam-launched game, or by declaring the game media role
-  ## (OpenAL Soft apps like decompbound's player set it).
-  result = matchesAudioTarget(stream.appName, stream.mediaRole,
+  ## Apply the shared executable-aware browser and existing application/game rules.
+  result = matchesAudioTarget(stream.appName, stream.processBinary, stream.mediaRole,
     false, appNames, includeGames)
   if not result and includeGames:
     result = isSteamGame(stream.processId)
 
-proc setAppVolume(appNames: openArray[string], includeGames: bool,
-    percent: int) =
-  ## Set the volume of every sink input targeted by an app fader binding.
-  for stream in listAudioOutputStreams():
+proc appVolumeRequests*(streams: openArray[AudioOutputStream], appNames: openArray[string],
+    includeGames: bool, percent: int): seq[tuple[id: string, percent: int]] =
+  ## Plan the same stream writes for direct moves and remembered levels on later streams.
+  for stream in streams:
     if streamMatches(stream, appNames, includeGames):
-      discard runAudioCommand(
-        "pactl",
-        @["set-sink-input-volume", stream.id, fmt"{percent}%"]
-      )
+      result.add((stream.id, percent))
+
+proc setAppVolume(appNames: openArray[string], includeGames: bool, percent: int) =
+  ## Execute only the shared plan, whether called by a direct move or stream restoration.
+  for request in appVolumeRequests(listAudioOutputStreams(), appNames, includeGames, percent):
+    discard runAudioCommand("pactl",
+      @["set-sink-input-volume", request.id, fmt"{request.percent}%"])
 
 proc isNewSinkInputEvent*(line: string): bool =
   ## Report whether a pactl subscribe line announces a new sink input.

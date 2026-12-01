@@ -112,8 +112,18 @@ the shortcut is ever recreated.)
 For the MVP, button 10 only launches XIVLauncher; login and OTP entry stay
 manual. See Future Goals for the automated version.
 
-App-bound faders should apply to all sink inputs whose application name
-matches (Firefox opens several).
+The Browsers fader identifies Firefox, Google Chrome and Chromium using
+`application.process.binary`, including recognized Nix `.<browser>-wrapped`
+executables. It controls all matching streams (Firefox opens several).
+Application labels alone are insufficient: Discord/Electron streams named
+"Chromium", and streams with missing or unrecognized executables, are excluded.
+Direct moves, new-stream restoration and displayed targets share this matcher.
+Other application faders retain their existing name/game matching rules.
+
+WirePlumber can independently restore volumes under a shared Chromium identity.
+If Discord still inherits a browser volume, inspect its effects stream's
+`application.process.binary` and restore identity before adding a Discord-specific
+WirePlumber rule; do not match the generic `application.name = "Chromium"`.
 
 ## Future Goals
 

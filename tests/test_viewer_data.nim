@@ -9,9 +9,9 @@ proc audioFixture(): JsonNode =
     "sinks": [{"name": "bose", "description": "Bose", "mute": false,
       "volume": {"front-left": {"value_percent": "72%"}, "front-right": {"value_percent": "65%"}}}],
     "sink_inputs": [
-      {"properties": {"application.name": "Firefox", "application.process.id": "123"}, "mute": false,
+      {"properties": {"application.name": "Firefox", "application.process.id": "123", "application.process.binary": "firefox"}, "mute": false,
         "volume": {"front-left": {"value_percent": "25%"}}},
-      {"properties": {"application.name": "Firefox", "application.process.id": "124"}, "mute": true,
+      {"properties": {"application.name": "Firefox", "application.process.id": "124", "application.process.binary": ".firefox-wrapped"}, "mute": true,
         "volume": {"front-left": {"value_percent": "40%"}}},
       {"properties": {"application.name": "Example", "media.role": "game"}, "mute": false, "volume": {}},
       {"properties": {"application.name": "FINAL FANTASY XIV"}, "mute": false, "volume": {}}],
@@ -152,6 +152,7 @@ suite "Actual audio observations":
     check audio.microphones[0].muted
     check not audio.microphones[1].muted
     check audio.streams[1].muted
+    check audio.streams[1].processBinary == ".firefox-wrapped"
     check "muted" in audio.streams[1].levelText()
     check AudioLevel(name: "Microphone").levelText() == "Volume unavailable"
 
@@ -164,14 +165,29 @@ suite "Actual audio observations":
     check not audio.streams[0].matchesFader(18, true)
 
   test "the browser fader displays Chrome and Chromium with Firefox":
-    for name in ["Firefox", "knobby-firefox", "Google Chrome", "google-chrome-beta",
-        "Chrome", "Chromium", "chromium-browser"]:
-      let level = AudioLevel(appName: name)
+    for (name, binary) in [("Firefox", "firefox"), ("knobby-firefox", ".firefox-wrapped"),
+        ("Google Chrome", "chrome"), ("google-chrome-beta", ".google-chrome-beta-wrapped"),
+        ("Chrome", ".chrome-wrapped"), ("Chromium", ".chromium-wrapped"), ("chromium-browser", "chromium-browser")]:
+      let level = AudioLevel(appName: name, processBinary: binary)
       check level.matchesFader(17, false)
       check not level.matchesFader(18, false)
       check not level.matchesFader(19, false)
     for name in ["Discord", "Slack", "Chromium Embedded Framework"]:
       check not AudioLevel(appName: name).matchesFader(17, false)
+
+  test "Chromium-labeled Electron and missing metadata are excluded from the displayed browser targets":
+    let fixture = audioFixture()
+    fixture["sink_inputs"].add(%*{"properties": {"application.name": "Chromium",
+      "application.process.binary": ".Discord-wrapped"}, "volume": {}})
+    fixture["sink_inputs"].add(%*{"properties": {"application.name": "Chromium"}, "volume": {}})
+    fixture["sink_inputs"].add(%*{"properties": {"application.name": "Chromium",
+      "application.process.binary": ".chromium-wrapped"}, "volume": {}})
+    let audio = parseAudioStatus($fixture, "bose")
+    check audio.streams[4].processBinary == ".Discord-wrapped"
+    check not audio.streams[4].matchesFader(17, false)
+    check not audio.streams[5].matchesFader(17, false)
+    check audio.streams[6].matchesFader(17, false)
+    check audio.streams.filterIt(it.matchesFader(17, false)).len == 3
 
   test "empty audio servers and malformed output":
     check parseAudioStatus("{\"sinks\":[],\"sink_inputs\":[],\"sources\":[]}", "missing").master.levelText() == "Unavailable"

@@ -7,7 +7,7 @@ type
     name*: string
     channels*: seq[string]
     muted*: bool
-    appName*, mediaRole*, processId*: string
+    appName*, mediaRole*, processId*, processBinary*: string
   AudioStatus* = object
     master*: AudioLevel
     streams*, microphones*: seq[AudioLevel]
@@ -21,6 +21,7 @@ proc parseLevel(node: JsonNode): AudioLevel =
     result.appName = properties{"application.name"}.getStr(properties{"media.name"}.getStr("Unknown app"))
     result.mediaRole = properties{"media.role"}.getStr()
     result.processId = properties{"application.process.id"}.getStr()
+    result.processBinary = properties{"application.process.binary"}.getStr()
   let volume = node{"volume"}
   if not volume.isNil:
     for channel, level in volume:
@@ -42,7 +43,7 @@ proc matchesFader*(level: AudioLevel, controller: int, steamGame: bool): bool =
   ## Use the dispatcher's matching rules for a displayed application stream.
   for (cc, _, names, games) in AppFaderBindings:
     if cc == controller:
-      return matchesAudioTarget(level.appName, level.mediaRole, steamGame, names, games)
+      return matchesAudioTarget(level.appName, level.processBinary, level.mediaRole, steamGame, names, games)
 
 proc levelText*(level: AudioLevel): string =
   ## Format observable channel volumes and mute state for a read-only label.

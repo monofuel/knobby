@@ -7,6 +7,7 @@ type
     id*: string
     appName*: string
     processId*: string
+    processBinary*: string
     mediaRole*: string
     sinkId*: string
     sinkName*: string
@@ -51,12 +52,9 @@ proc parseSinkNames(output: string): Table[string, string] =
     if columns.len >= 2:
       result[columns[0]] = columns[1]
 
-proc listAudioOutputStreams*(): seq[AudioOutputStream] =
-  ## List currently active sink-input streams and their volume levels.
-  ensureToolInstalled("pactl")
-  let sinksRaw = runAudioCommand("pactl", @["list", "short", "sinks"])
+proc parseAudioOutputStreams*(inputsRaw, sinksRaw: string): seq[AudioOutputStream] =
+  ## Parse stream identity and levels without relying on application display names as executables.
   let sinkNames = parseSinkNames(sinksRaw)
-  let inputsRaw = runAudioCommand("pactl", @["list", "sink-inputs"])
 
   var current = AudioOutputStream()
   for line in inputsRaw.splitLines():
@@ -86,9 +84,9 @@ proc listAudioOutputStreams*(): seq[AudioOutputStream] =
     elif current.id.len > 0 and current.appName.len == 0 and stripped.startsWith("media.name ="):
       let rawName = afterEquals(stripped)
       current.appName = rawName.strip(chars = {'"'})
-    elif current.id.len > 0 and current.appName.len == 0 and stripped.startsWith("application.process.binary ="):
-      let rawName = afterEquals(stripped)
-      current.appName = rawName.strip(chars = {'"'})
+    elif current.id.len > 0 and stripped.startsWith("application.process.binary ="):
+      current.processBinary = afterEquals(stripped).strip(chars = {'"'})
+      if current.appName.len == 0: current.appName = current.processBinary
 
   if current.id.len > 0:
     if current.appName.len == 0:
@@ -96,6 +94,12 @@ proc listAudioOutputStreams*(): seq[AudioOutputStream] =
     if current.volume.len == 0:
       current.volume = "Unknown"
     result.add(current)
+
+proc listAudioOutputStreams*(): seq[AudioOutputStream] =
+  ## List currently active sink-input streams and their volume levels.
+  ensureToolInstalled("pactl")
+  let sinksRaw = runAudioCommand("pactl", @["list", "short", "sinks"])
+  parseAudioOutputStreams(runAudioCommand("pactl", @["list", "sink-inputs"]), sinksRaw)
 
 proc printAudioOutputStreams*() =
   ## Print active audio output streams in a readable format.

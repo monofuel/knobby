@@ -3,27 +3,72 @@ import
   knobby/[actions, audio_outputs, bindings, midi_events]
 
 suite "browser fader targets":
-  test "the second physical fader groups every named browser stream":
+  test "the second physical fader groups supported browser executables and Nix wrappers":
     let (controller, label, apps, games) = AppFaderBindings[0]
     check controller == 17
     check label == "Browsers"
     check not games
-    for name in ["Firefox", "Firefox Nightly", "knobby-firefox", "Google Chrome",
-        "google-chrome-stable", "Google Chrome Beta", "Chrome", "chrome-dev",
-        "Chromium", "chromium-browser", "Chromium Browser Beta", "CHROMIUM"]:
-      check streamMatches(AudioOutputStream(appName: name), apps, games)
+    for (name, binary) in [("Firefox", "firefox"), ("Firefox Nightly", "firefox-nightly"),
+        ("knobby-firefox", ".firefox-wrapped"), ("Firefox", ".firefox-esr-wrapped"),
+        ("Google Chrome", "chrome"), ("google-chrome-stable", "google-chrome-stable"),
+        ("Google Chrome Beta", ".google-chrome-beta-wrapped"), ("Chrome", ".chrome-wrapped"),
+        ("Chromium", ".chromium-wrapped"), ("chromium-browser", "chromium-browser"),
+        ("CHROMIUM", "/nix/store/example/bin/.chromium-wrapped")]:
+      check streamMatches(AudioOutputStream(appName: name, processBinary: binary), apps, games)
 
   test "browser identities exclude Electron applications and unrelated streams":
     let (_, _, apps, games) = AppFaderBindings[0]
     for name in ["Discord", "Slack", "Electron", "Chromium Embedded Framework",
         "Chrome Cast", "Spotify", "World of Warcraft", "", "@DEFAULT_SINK@"]:
       check not streamMatches(AudioOutputStream(appName: name, mediaRole: "game"), apps, games)
+    for name in ["Chromium", "Chrome", "Firefox", "knobby-firefox"]:
+      for binary in [".Discord-wrapped", ".slack-wrapped", "electron", "cef", "", ".chromium-helper-wrapped"]:
+        check not streamMatches(AudioOutputStream(appName: name, processBinary: binary), apps, games)
 
   test "browser streams do not join the other application faders":
     for index in 1..2:
       let (_, _, apps, games) = AppFaderBindings[index]
       for name in ["Firefox", "Google Chrome", "Chromium"]:
         check not streamMatches(AudioOutputStream(appName: name), apps, games)
+
+  test "late Discord effects cannot receive a remembered browser level":
+    let
+      (_, _, apps, games) = AppFaderBindings[0]
+      browser = AudioOutputStream(id: "10", appName: "Firefox", processBinary: "firefox")
+      remembered = faderPercent(32)
+    check appVolumeRequests([browser], apps, games, remembered) == @[("10", 25)]
+    let later = [browser,
+      AudioOutputStream(id: "11", appName: "Chromium", processBinary: ".Discord-wrapped"),
+      AudioOutputStream(id: "12", appName: "Chromium"),
+      AudioOutputStream(id: "13", appName: "Chromium", processBinary: ".chromium-wrapped")]
+    check appVolumeRequests(later, apps, games, remembered) == @[("10", 25), ("13", 25)]
+    check appVolumeRequests(later, apps, games, faderPercent(64)) == @[("10", 50), ("13", 50)]
+
+suite "pactl stream executable metadata":
+  test "binary is retained independently of display-name property ordering":
+    let parsed = parseAudioOutputStreams("""
+Sink Input #10
+    Sink: 4
+    Volume: front-left: 32768 / 50% / -18.06 dB
+    Properties:
+        application.name = "Chromium"
+        application.process.binary = ".Discord-wrapped"
+        application.process.id = "42"
+Sink Input #11
+    Properties:
+        application.process.binary = ".firefox-wrapped"
+        application.name = "knobby-firefox"
+Sink Input #12
+    Properties:
+        application.name = "Chromium"
+""", "4\tbose\tPipeWire")
+    check parsed.len == 3
+    check parsed[0].appName == "Chromium"
+    check parsed[0].processBinary == ".Discord-wrapped"
+    check parsed[0].processId == "42"
+    check parsed[0].volume == "50%" and parsed[0].sinkName == "bose"
+    check parsed[1].processBinary == ".firefox-wrapped" and parsed[1].appName == "knobby-firefox"
+    check parsed[2].processBinary == ""
 
 suite "isNewSinkInputEvent":
   test "matches new sink-input events":
