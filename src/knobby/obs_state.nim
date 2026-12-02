@@ -6,8 +6,7 @@ const
   ObsOperations* = ["recordToggle", "pauseToggle", "micToggle", "open",
     ObsProjectOperations[0], ObsProjectOperations[1], ObsProjectOperations[2],
     "minecraft1080", "firefox1080", "wow1080"]
-  # Operations that observe or launch desktop apps; the helper itself refuses
-  # resizing unless a fresh OBS read shows every output idle.
+  # Local actions do not require OBS; a running OBS must be freshly observed idle before resizing.
   ObsLocalOperations* = ["open", "minecraft1080", "firefox1080", "wow1080"]
   ObsVisualStates* = ["recording", "paused", "muted", "unavailable", "running", "ready",
     "active", "blocked"]
@@ -126,6 +125,11 @@ proc selectionBlocked(status: JsonNode): bool =
   status.flag("recording") or status.flag("paused") or status.flag("streaming") or
     status.flag("transitioning")
 
+proc resizeBlocked(status: JsonNode): bool =
+  ## Keep resize availability consistent with standalone operation and live output guards.
+  if not status.flag("connected"): return status.flag("obsRunning")
+  status.flag("recording") or status.flag("paused") or status.flag("streaming") or status.flag("transitioning")
+
 proc obsVisualState*(operation: string, status: JsonNode): string =
   ## Choose the visual state for an OBS-bound key, or "" for its base visual.
   ## Unknown or disconnected status is unavailable, never "stopped".
@@ -157,14 +161,17 @@ proc obsVisualState*(operation: string, status: JsonNode): string =
     result = if status.flag("obsRunning") or connected: "running" else: UnavailableState
   of "minecraft1080":
     if not status.flag("minecraftRunning"): result = UnavailableState
+    elif resizeBlocked(status): result = UnavailableState
     elif status.flag("minecraftSized"): result = "ready"
     else: result = "running"
   of "firefox1080":
     if not status.flag("firefoxRunning"): result = UnavailableState
     elif status.flag("firefoxSized"): result = "ready"
+    elif resizeBlocked(status): result = UnavailableState
     else: result = "running"
   of "wow1080":
     if not status.flag("wowRunning"): result = UnavailableState
+    elif resizeBlocked(status): result = UnavailableState
     elif status.flag("wowSized"): result = "ready"
     else: result = "running"
   of "selectMinecraft", "selectFirefox", "selectWow":
@@ -177,7 +184,9 @@ proc obsVisualState*(operation: string, status: JsonNode): string =
 
 proc resizeDescription(status: JsonNode, subject: string): string =
   ## Describe an available resize, or why the helper will refuse it.
-  if not status.flag("connected"): result = "Connect OBS before resizing " & subject
+  if not status.flag("connected"):
+    result = if status.flag("obsRunning"): "Connect OBS before resizing " & subject
+      else: "Resize " & subject & " to 1920 by 1080"
   elif status.flag("recording") or status.flag("paused"):
     result = "Stop recording before resizing " & subject
   elif status.flag("streaming"): result = "Stop streaming before resizing " & subject
@@ -201,6 +210,7 @@ proc obsStatusDescription*(operation: string, status: JsonNode): string =
     else: result = "OBS closed; press to open"
   of "minecraft1080":
     if not status.flag("minecraftRunning"): result = "Minecraft closed; press to open Prism"
+    elif resizeBlocked(status): result = resizeDescription(status, "Minecraft")
     elif status.flag("minecraftSized"): result = "Minecraft is 1920 by 1080"
     else: result = resizeDescription(status, "Minecraft")
   of "firefox1080":
@@ -209,6 +219,7 @@ proc obsStatusDescription*(operation: string, status: JsonNode): string =
     else: result = resizeDescription(status, "the Firefox demo")
   of "wow1080":
     if not status.flag("wowRunning"): result = "WoW client not open"
+    elif resizeBlocked(status): result = resizeDescription(status, "WoW")
     elif status.flag("wowSized"): result = "WoW is 1920 by 1080"
     else: result = resizeDescription(status, "WoW")
   of "selectMinecraft", "selectFirefox", "selectWow":

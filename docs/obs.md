@@ -72,8 +72,10 @@ amber marks another available setup, and grey unavailable operations.
 Resizing changes the selected application's client area to exactly
 1920×1080 physical pixels, normalizing maximized or fullscreen state only on
 that explicit press. It preserves focus, position, screen resolution, and the
-running session. Resizing is refused during recording or streaming and never
-happens during installation. Menu opening/cancelling never invokes a covered
+running session. All three 1080p buttons work with OBS closed, without launching
+OBS. If OBS is running, resizing requires its control connection and a fresh
+idle recording/streaming check; unavailable artwork reflects that guard.
+Resizing never happens during installation. Menu opening/cancelling never invokes a covered
 Record, app launcher, or resize control.
 
 Record starts or stops the currently selected OBS scene, including managed

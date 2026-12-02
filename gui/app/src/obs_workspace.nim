@@ -6,7 +6,7 @@ import
 const
   ObsBridgeOperations* = ["recordToggle", "pauseToggle", "micToggle", "open", "minecraft1080",
     "selectMinecraft", "selectFirefox", "selectWow", "firefox1080", "wow1080"]
-  # Operations accepted without an OBS connection; resizing still requires one.
+  # Local resizing works with OBS closed; a running OBS must be freshly observed idle.
   LocalOperations = ["open", "minecraft1080", "firefox1080", "wow1080"]
   AppAudioKind = "pipewire_audio_application_capture"
   MaxCommandBacklog* = 16
@@ -824,12 +824,12 @@ proc requireSwitchIdle(bridge: ObsBridge, label: string) {.async.} =
   await bridge.requireOutputsIdle("switching to " & label)
 
 proc requireResizeIdle(bridge: ObsBridge, subject: string) {.async.} =
-  ## Refuse resizing unless OBS is connected and every output is freshly observed idle.
-  ## A running OBS without its WebSocket is never assumed idle.
+  ## Allow standalone resizing with OBS closed, otherwise require a fresh idle output read.
   if not bridge.client.isOpen:
-    raise newException(ObsCommandError, "OBS is not connected; resizing " & subject &
-      " needs OBS connected and idle.")
-  await bridge.requireOutputsIdle("resizing " & subject)
+    if bridge.hooks.obsRunning():
+      raise newException(ObsCommandError, "OBS is running but not connected; cannot verify it is idle before resizing " & subject & ".")
+  else:
+    await bridge.requireOutputsIdle("resizing " & subject)
 
 proc switchProject(bridge: ObsBridge, spec: ObsProjectSpec) {.async.} =
   ## Move to an existing profile, collection, and scene, checking outputs before each change.

@@ -100,11 +100,11 @@ suite "OBS state":
     check obsVisualState("open", offline) == "running"
     check obsStatusDescription("open", offline) == "OBS open; control connection unavailable"
     offline["minecraftRunning"] = %true
-    check obsVisualState("minecraft1080", offline) == "running"
+    check obsVisualState("minecraft1080", offline) == "unavailable"
     check obsStatusDescription("minecraft1080", offline) == "Connect OBS before resizing Minecraft"
     offline["minecraftSized"] = %true
-    check obsVisualState("minecraft1080", offline) == "ready"
-    check obsStatusDescription("minecraft1080", offline) == "Minecraft is 1920 by 1080"
+    check obsVisualState("minecraft1080", offline) == "unavailable"
+    check obsStatusDescription("minecraft1080", offline) == "Connect OBS before resizing Minecraft"
     offline["minecraftRunning"] = %false
     check obsVisualState("minecraft1080", offline) == "unavailable"
     check obsStatusDescription("minecraft1080", offline) == "Minecraft closed; press to open Prism"
@@ -187,7 +187,7 @@ suite "OBS state":
     offline["firefoxRunning"] = %true
     check obsVisualState("firefox1080", offline) == "running"
     check obsStatusDescription("firefox1080", offline) ==
-      "Connect OBS before resizing the Firefox demo"
+      "Resize the Firefox demo to 1920 by 1080"
     let idle = status()
     idle["firefoxRunning"] = %true
     check obsStatusDescription("firefox1080", idle) == "Resize the Firefox demo to 1920 by 1080"
@@ -205,6 +205,23 @@ suite "OBS state":
     check obsOperationLabel("firefox1080") == "Firefox 1080p"
     check obsOperationLabel("selectFirefox") == "Firefox setup"
 
+  test "all three resize faces work standalone and reflect output guards":
+    for (operation, present, subject) in [("minecraft1080", "minecraftRunning", "Minecraft"),
+        ("firefox1080", "firefoxRunning", "the Firefox demo"), ("wow1080", "wowRunning", "WoW")]:
+      let offline = status(connected = false)
+      offline[present] = %true
+      check obsVisualState(operation, offline) == "running"
+      check obsStatusDescription(operation, offline) == "Resize " & subject & " to 1920 by 1080"
+      offline["obsRunning"] = %true
+      check obsVisualState(operation, offline) == "unavailable"
+      check obsStatusDescription(operation, offline) == "Connect OBS before resizing " & subject
+      offline["connected"] = %true
+      check obsVisualState(operation, offline) == "running"
+      for field in ["recording", "paused", "streaming", "transitioning"]:
+        offline[field] = %true
+        check obsVisualState(operation, offline) == "unavailable"
+        offline[field] = %false
+
   test "WoW faces follow the proven client and refuse unsafe resizing":
     let wow = status(minecraftReady = false)
     wow["activeProject"] = %"wow"
@@ -220,7 +237,7 @@ suite "OBS state":
     check obsStatusDescription("wow1080", recording) == "Stop recording before resizing WoW"
     let offline = wow.copy()
     offline["connected"] = %false
-    check obsStatusDescription("wow1080", offline) == "Connect OBS before resizing WoW"
+    check obsStatusDescription("wow1080", offline) == "Resize WoW to 1920 by 1080"
     check obsStatusDescription("minecraft1080", offline) == "Minecraft closed; press to open Prism"
     wow["wowSized"] = %true
     check obsVisualState("wow1080", wow) == "ready"

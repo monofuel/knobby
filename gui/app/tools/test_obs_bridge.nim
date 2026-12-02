@@ -377,7 +377,7 @@ proc testPresenceWhileOffline() =
   doAssert harness.fake.requests.len == 0
 
 proc testMinecraft1080Offline() =
-  ## Launch Prism without a game window, but never resize without a fresh idle OBS read.
+  ## Launch Prism without a game, but refuse resizing when a running OBS cannot report output state.
   let harness = newHarness(port = closedPort())
   defer: harness.close()
   doAssert harness.waitStatus(proc (status: ObsStatus): bool = not status.connected)
@@ -405,6 +405,31 @@ proc testMinecraft1080Offline() =
   doAssert harness.prismLaunches == 1 and harness.resizes == 0
   doAssert harness.launches == 0 and harness.focuses == 0
   doAssert harness.fake.requests.len == 0
+
+proc testResizesWithObsClosed() =
+  ## Resize all three existing clients with OBS closed, without launching or sending OBS requests.
+  let harness = newHarness(port = closedPort())
+  defer: harness.close()
+  doAssert harness.waitStatus(proc (status: ObsStatus): bool = not status.connected)
+  harness.minecraftRunning = true
+  harness.firefoxRunning = true
+  harness.wowRunning = true
+  harness.running = true
+  doAssert harness.waitStatus(proc (status: ObsStatus): bool = status.obsRunning)
+  harness.running = false
+  doAssert harness.bridge.status.obsRunning
+  for index, operation in ["minecraft1080", "firefox1080", "wow1080"]:
+    let response = harness.command(100 + index, operation)
+    doAssert response["ok"].getBool(), operation & ": " & response["error"].getStr()
+  doAssert harness.resizes == 1 and harness.firefoxResizes == 1 and harness.wowResizes == 1
+  doAssert harness.launches == 0 and harness.prismLaunches == 0 and harness.firefoxLaunches == 0
+  doAssert harness.fake.requests.len == 0
+  harness.running = true
+  harness.minecraftSized = false
+  doAssert not harness.bridge.status.obsRunning
+  let refused = harness.command(103, "minecraft1080")
+  doAssert not refused["ok"].getBool() and "running but not connected" in refused["error"].getStr()
+  doAssert harness.resizes == 1, "check actual process presence rather than the cached status"
 
 proc testPresenceSurvivesConnectionChanges() =
   ## Connecting and disconnecting OBS never resets observed presence to false.
@@ -896,7 +921,7 @@ proc testFirefoxSceneAndOpen() =
   doAssert harness.fake.count("StartRecord") == 1
 
 proc testFirefox1080Offline() =
-  ## Launch or focus the dedicated demo without OBS, but resize only while OBS is idle.
+  ## Launch, focus or resize the dedicated demo with OBS closed while preserving setup prerequisites.
   let harness = newHarness(port = closedPort())
   defer: harness.close()
   doAssert harness.waitStatus(proc (status: ObsStatus): bool = not status.connected)
@@ -905,12 +930,12 @@ proc testFirefox1080Offline() =
   harness.firefoxRunning = true
   doAssert harness.waitStatus(proc (status: ObsStatus): bool =
     status.firefoxRunning and not status.firefoxSized)
-  let refused = harness.command(2, "firefox1080")
-  doAssert not refused["ok"].getBool() and "not connected" in refused["error"].getStr()
-  doAssert harness.firefoxLaunches == 1 and harness.firefoxResizes == 0
+  let resized = harness.command(2, "firefox1080")
+  doAssert resized["ok"].getBool(), resized["error"].getStr()
+  doAssert harness.firefoxLaunches == 1 and harness.firefoxResizes == 1
   harness.firefoxSized = true
   doAssert harness.command(3, "firefox1080")["ok"].getBool()
-  doAssert harness.firefoxFocuses == 1 and harness.firefoxResizes == 0
+  doAssert harness.firefoxFocuses == 1 and harness.firefoxResizes == 1
   for (id, operation) in [(4, "selectFirefox"), (5, "selectMinecraft"), (6, "selectWow")]:
     let response = harness.command(id, operation)
     doAssert not response["ok"].getBool() and "not connected" in response["error"].getStr()
@@ -1197,6 +1222,7 @@ proc main() =
   testOffline()
   testPresenceWhileOffline()
   testMinecraft1080Offline()
+  testResizesWithObsClosed()
   testPresenceSurvivesConnectionChanges()
   testDisconnectNoReplay()
   testCommandValidation()
