@@ -64,6 +64,33 @@ proc workflowArtworkNames*(): seq[string] =
   for art in SetupArts: result.add([art, art & "-active", art & "-unavailable"])
   for art in ResizeArts: result.add([art, art & "-needed", art & "-unavailable"])
 
+proc obsIdentityArtworkNames*(): seq[string] =
+  ## List only the OBS launch and combined application/setup faces and their variants.
+  result = @[OpenObsArt, OpenObsArt & "-running", OpenObsArt & "-unavailable"]
+  for art in SetupArts: result.add([art, art & "-active", art & "-unavailable"])
+
+proc refreshObsIdentityArtwork*(source: JsonNode, artwork: Table[string, string]): JsonNode =
+  ## Refresh only OBS launch/setup image paths, preserving actions, positions and editor changes.
+  result = parseJson($source)
+  for index, operation in @["open"] & @SetupOperations:
+    let art = if index == 0: OpenObsArt else: SetupArts[index - 1]
+    var matches = 0
+    for menu in result["menus"]:
+      if menu["id"].getStr() == ObsMenuId:
+        for button in menu["deck"]:
+          if button["action"] == obsAction(operation):
+            inc matches
+            if not button.hasKey("visual"): button["visual"] = newJObject()
+            button["visual"]["image"] = %artwork[art]
+            if not button["visual"].hasKey("states"): button["visual"]["states"] = newJObject()
+            let states = if index == 0: @[("running", "-running"), ("unavailable", "-unavailable")]
+              else: @[("active", "-active"), ("blocked", "-unavailable"), ("unavailable", "-unavailable")]
+            for (state, suffix) in states:
+              button["visual"]["states"][state] = %artwork[art & suffix]
+    if matches != 1:
+      raise newException(ValueError, "OBS " & operation & " needs exactly one standard action; refusing to replace custom controls.")
+  validateButtonConfig(result)
+
 proc face(key: int, title: string, action: JsonNode, image: string,
     artwork: Table[string, string], states: openArray[(string, string)] = []): JsonNode =
   ## Build one generated Deck key whose artwork carries its label.

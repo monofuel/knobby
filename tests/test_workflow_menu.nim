@@ -130,6 +130,43 @@ proc leftMenuConfig(): JsonNode =
   relocate(result, DeckNavigationMenuId, [(1, 5), (5, 1)])
 
 suite "Workflow menu layout":
+  test "OBS identity refresh changes only launch/setup image paths and preserves moved edited buttons":
+    let source = migrateWorkflowMenus(liveLikeConfig(), artwork())
+    for page in source["menus"]:
+      if page["id"].getStr() == "obs":
+        for face in page["deck"]:
+          if face["action"] == obsOp("selectMinecraft"):
+            face["key"] = %10
+            face["title"] = %"My Minecraft setup"
+            face["visual"]["showTitle"] = %true
+    let original = $source
+    var images = initTable[string, string]()
+    for name in obsIdentityArtworkNames(): images[name] = "assets/refreshed-" & name.replace("/", "-") & ".png"
+    let refreshed = refreshObsIdentityArtwork(source, images)
+    check $source == original
+    check entry(refreshed, "obs", 10)["title"].getStr() == "My Minecraft setup"
+    check entry(refreshed, "obs", 10)["visual"]["showTitle"].getBool()
+    check entry(refreshed, "obs", 10)["visual"]["image"].getStr() == images["workflow/setup-minecraft"]
+    let restored = refreshed.copy()
+    for page in restored["menus"]:
+      if page["id"].getStr() == "obs":
+        for face in page["deck"]:
+          if face["action"]{"operation"}.getStr() in ["open", "selectMinecraft", "selectWow", "selectFirefox"]:
+            let old = entry(source, "obs", face["key"].getInt())["visual"]
+            face["visual"]["image"] = old["image"]
+            for name, path in old["states"]: face["visual"]["states"][name] = path
+    check restored == source
+    let duplicate = source.copy()
+    for page in duplicate["menus"]:
+      if page["id"].getStr() == "obs": page["deck"].add(button(14, "Another OBS", obsOp("open")))
+    expect ValueError: discard refreshObsIdentityArtwork(duplicate, images)
+    let missing = source.copy()
+    for page in missing["menus"]:
+      if page["id"].getStr() == "obs":
+        for face in page["deck"]:
+          if face["action"] == obsOp("open"): face["action"] = %*{"kind": "none"}
+    expect ValueError: discard refreshObsIdentityArtwork(missing, images)
+
   test "upgrades the installed offset drawer and moves whole crosslinks to the bottom-right pair":
     let expected = migrateWorkflowMenus(liveLikeConfig(), artwork())
     let previous = leftMenuConfig()

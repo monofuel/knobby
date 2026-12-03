@@ -69,6 +69,14 @@ say **SETUP**, the app launcher says **OPEN OBS**, and navigation faces say
 **MENU**. Green checked setup art identifies the selected collection/profile;
 amber marks another available setup, and grey unavailable operations.
 
+**Open OBS** uses the OBS Studio symbol. Each **Setup** key combines the
+application glyph with the OBS symbol; each **1080p** key keeps only its app
+glyph. The OBS mark is adapted to crisp native pixels alongside the existing
+pixel artwork. To regenerate only these launch/setup faces, run
+`nix develop --command nim r gui/app/tools/generate_obs_icons.nim --obs-identity-only`,
+then `nix develop --command nim r tools/setup_workflow_layout.nim --refresh-obs-art`.
+The refresh preserves actions, button positions, labels and other artwork.
+
 Resizing changes the selected application's client area to exactly
 1920×1080 physical pixels, normalizing maximized or fullscreen state only on
 that explicit press. It preserves focus, position, screen resolution, and the

@@ -853,6 +853,89 @@ proc generateObsSetupIcons() =
     colors: palette("#c8bdff", "#7564b5", "#eee8ff", "#443364"))).writeFile(
       OutputDirectory / "menu-setups.png")
 
+proc drawObsMark(image: Image, compact = false, left = -1) =
+  ## Draw a two-color OBS Studio triskelion with crisp native pixels, retaining the small curved arms.
+  const
+    Large = @[
+      ".............hhhhhh.............", "..........hhhhhhhhhhhh..........",
+      "........hhhrrrrrrrrrrhhh........", ".......hhrrrrrrrrrrrrrrhhh......",
+      ".....hhrrrhrrrrrrrrrrrrrrhh.....", "....hhrrrhrrrrrrrrrrrrrrrrhh....",
+      "....hrrrrhrrrrrrrrrrrrrrrrrhh...", "...hrrrrhhrrrrrrrrrrrrrrrrrrh...",
+      "..hhrrrrhhrrrrrrrrrrrrrrrrrrhh..", "..hrrrrrhhrrrrrrrrrrrrrrrrrrrh..",
+      ".hhrrrrrhhrrrrrrrrrrrrrrrrrrrhh.", ".hrrrrrrhhhrrrrrrrrrrhhhrrrrrrh.",
+      ".hrrrrrrhhhhrrrrrrrrhhhhhhrrrrh.", "hhrrrrrrrhhhhrrrrrrhhhhhhhhrrrhh",
+      "hhrrrrrrrrrrhhhhhhhhrrrrrrhhrrhh", "hhrrrrrrrrrrrrhhhhrrrrrrrrrhrrhh",
+      "hhrrrrrrrrrrrrhhhhrrrrrrrrrrhrhh", "hhrrrrrrrrrrrrrhhrrrrrrrrrrrrrhh",
+      "hhrrrrrrrrrrrrrhhrrrrrrrrrrrrrhh", ".hrrrrrrrrrrrrrhhrrrrrrrrrrrrrh.",
+      ".hrrrrrrrrrrrrrhhrrrrrrrrrrrrrh.", ".hhrrrrrrrrrrrrhhrrrrrrrrrrrrhh.",
+      "..hrrrrrrrrrrrrhhrrrrrrrrrrrrh..", "..hhrrrrrrrrrrhhhrrrrrrrrrrrhh..",
+      "...hrrrrrrrrrhhhrrrrrrrrrrrrh...", "...hhrrrrrrhhhhrrrrrrrrrrrrhh...",
+      "....hhrrrhhhhrrrrrrrrrrrrrhh....", ".....hhrrrrrrrrrrrrrrrrrrhh.....",
+      "......hhhrrrrrrrrrrrrrrhhh......", "........hhhrrrrrrrrrrhhh........",
+      "..........hhhhhhhhhhhh..........", ".............hhhhhh............."]
+    Small = @[
+      ".........hhhhhh.........", ".......hhhrrrrhhh.......",
+      ".....hhrrrrrrrrrrhh.....", "....hhrhrrrrrrrrrrhh....",
+      "...hrrrhrrrrrrrrrrrrh...", "..hhrrhrrrrrrrrrrrrrhh..",
+      "..hrrrhrrrrrrrrrrrrrrh..", ".hrrrrhhrrrrrrrrrrrrrrh.",
+      ".hrrrrhhrrrrrrrrhhrrrrh.", "hhrrrrhhhrrrrrrhhhhhrrhh",
+      "hrrrrrrrhhhrrhhhrrhhhrrh", "hrrrrrrrrrhhhhrrrrrrhrrh",
+      "hrrrrrrrrrrhhrrrrrrrrrrh", "hrrrrrrrrrrhhrrrrrrrrrrh",
+      "hhrrrrrrrrrhhrrrrrrrrrhh", ".hrrrrrrrrrhhrrrrrrrrrh.",
+      ".hrrrrrrrrrhhrrrrrrrrrh.", "..hrrrrrrrrhhrrrrrrrrh..",
+      "..hhrrrrrrhhrrrrrrrrhh..", "...hrrrhhhhrrrrrrrrrh...",
+      "....hhrrrrrrrrrrrrhh....", ".....hhrrrrrrrrrrhh.....",
+      ".......hhhrrrrhhh.......", ".........hhhhhh........."]
+  let
+    sprite = if compact: Small else: Large
+    colors = {'r': rgb("#15161a"), 'h': rgb("#f1f2f5")}.toTable
+    start = if left < 0: (Size - sprite[0].len) div 2 else: left
+    top = SymbolCenter - sprite.len div 2
+  for y, row in sprite:
+    doAssert row.len == sprite[0].len
+    for x, symbol in row:
+      if symbol != '.': image[start + x, top + y] = colors[symbol]
+
+proc drawSetupApp(image: Image, name: string) =
+  ## Retain the existing app glyph while moving it left to make room for the OBS badge.
+  const GlyphCells = 16
+  let
+    source = readImage(OutputDirectory / ("project-" & name & ".png"))
+    background = newImage(Size, Size)
+    start = (Size - GlyphCells * SpriteScale) div 2
+  background.fillStone(AmberTone)
+  for y in Border..<LabelBandTop:
+    for x in start..<start + GlyphCells * SpriteScale:
+      if source[x, y] != background[x, y]: image[Border + x - start, y] = source[x, y]
+
+proc generateObsIdentityIcons() =
+  ## Give OBS launch and setup keys a shared OBS mark while leaving app-only resize icons alone.
+  const Directory = OutputDirectory.parentDir() / "workflow"
+  createDir(Directory)
+  for (suffix, tone) in [("", GreenTone), ("-running", GreenTone), ("-unavailable", GreyTone)]:
+    let image = newImage(Size, Size)
+    image.fillStone(tone)
+    image.drawObsMark()
+    image.drawCompactLabel(["OPEN", "OBS"], tone.labelColor())
+    image.writeFile(Directory / ("open-obs" & suffix & ".png"))
+  for (name, label) in [("minecraft", "MINE"), ("wow", "WOW"), ("firefox", "FIREFOX")]:
+    for (suffix, tone) in [("", AmberTone), ("-active", GreenTone), ("-unavailable", GreyTone)]:
+      let image = newImage(Size, Size)
+      image.fillStone(tone)
+      image.drawSetupApp(name)
+      image.drawObsMark(compact = true, left = 44)
+      for (x, y) in [(0, 1), (1, 0), (1, 1), (1, 2), (2, 1)]:
+        for dy in 0..<SpriteScale:
+          for dx in 0..<SpriteScale:
+            image[38 + x * SpriteScale + dx, 21 + y * SpriteScale + dy] = rgb("#e2e4eb")
+      if suffix == "-active":
+        for (x, y) in [(0, 1), (1, 2), (2, 1), (3, 0)]:
+          for dy in 0..<SpriteScale:
+            for dx in 0..<SpriteScale:
+              image[58 + x * SpriteScale + dx, 36 + y * SpriteScale + dy] = rgb("#d6ffce")
+      image.drawCompactLabel([label, "SETUP"], tone.labelColor())
+      image.writeFile(Directory / ("setup-" & name & suffix & ".png"))
+
 proc generateWorkflowIcons() =
   ## Distinguish temporary navigation, application launch, and recording-setup actions with explicit labels.
   const Directory = OutputDirectory.parentDir() / "workflow"
@@ -860,7 +943,6 @@ proc generateWorkflowIcons() =
     neutral = palette("#1a1b1d", "#d9dbe0", "#ffffff", "#9a9ca0")
     camera = palette("#152113", "#73b84d", "#c4ee9e", "#345b2d", [('l', "#c5e99b")])
     chat = palette("#1c2049", "#7289da", "#c0c9ff", "#404b87")
-    launcher = palette("#1b2815", "#75b74b", "#dbf8b1", "#365b2a", [('l', "#b9f170")])
   createDir(Directory)
   for (name, label, sprite, colors) in [
       ("menu-home", @["HOME"], HomeSprite, neutral),
@@ -889,22 +971,7 @@ proc generateWorkflowIcons() =
     if opened: image.drawCompactLabel(["MENU", "OPEN"], ink)
     else: image.drawCompactLabel(["MENU"], ink)
     image.writeFile(Directory / (if opened: "menu-open.png" else: "menu.png"))
-  for (suffix, tone) in [("", GreenTone), ("-running", GreenTone), ("-unavailable", GreyTone)]:
-    let image = newImage(Size, Size)
-    image.fillStone(tone)
-    image.drawSymbol(OpenSprite, launcher)
-    image.drawCompactLabel(["OPEN", "OBS"], tone.labelColor())
-    image.writeFile(Directory / ("open-obs" & suffix & ".png"))
-  for (name, label) in [("minecraft", "MINE"), ("wow", "WOW"), ("firefox", "FIREFOX")]:
-    for (suffix, tone) in [("", AmberTone), ("-active", GreenTone), ("-unavailable", GreyTone)]:
-      let
-        image = newImage(Size, Size)
-        icon = readImage(OutputDirectory / ("project-" & name & suffix & ".png"))
-      image.fillStone(tone)
-      for y in Border..<LabelBandTop:
-        for x in Border..<Size - Border: image[x, y] = icon[x, y]
-      image.drawCompactLabel([label, "SETUP"], tone.labelColor())
-      image.writeFile(Directory / ("setup-" & name & suffix & ".png"))
+  generateObsIdentityIcons()
 
 proc generateSpotifyIcons() =
   ## Generate original music controls using existing stone frames and whole-pixel lettering.
@@ -1055,6 +1122,9 @@ proc generateGamesIcons() =
 proc main() =
   ## Regenerate the committed key faces without network access or system fonts.
   createDir(OutputDirectory)
+  if commandLineParams() == @["--obs-identity-only"]:
+    generateObsIdentityIcons()
+    return
   if commandLineParams() == @["--decompbound-only"]:
     generateDecompboundIcon()
     return
