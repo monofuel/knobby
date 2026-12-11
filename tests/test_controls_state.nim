@@ -87,6 +87,25 @@ suite "control visual selection":
     check controlVisualState("openDiscord", running) == "running"
     check controlVisualState("openDiscord", ready(false, false)) == "ready"
 
+  test "Hippo Turbo distinguishes off, loading/draining, ready, and unavailable":
+    check "hippoTurbo".isControlAction()
+    check controlVisualState("hippoTurbo", unavailableControlStatus()) == "unavailable"
+    let offState = controlStatusJson(MicObservation(), DiscordObservation(), 1000,
+      HippoTurboObservation(observed: true, observedMs: 1000))
+    check controlVisualState("hippoTurbo", offState) == ""
+    check "OFF" in controlStatusDescription("hippoTurbo", offState)
+    let loadingState = controlStatusJson(MicObservation(), DiscordObservation(), 1000,
+      HippoTurboObservation(observed: true, serviceActive: true, observedMs: 1000))
+    check controlVisualState("hippoTurbo", loadingState) == "running"
+    let readyState = controlStatusJson(MicObservation(), DiscordObservation(), 1000,
+      HippoTurboObservation(observed: true, serviceActive: true, ready: true, observedMs: 1000))
+    check controlVisualState("hippoTurbo", readyState) == "ready"
+    check "ON" in controlStatusDescription("hippoTurbo", readyState)
+    let drainingState = controlStatusJson(MicObservation(), DiscordObservation(), 1000,
+      HippoTurboObservation(observed: true, serviceActive: true, ready: true, draining: true, observedMs: 1000))
+    check controlVisualState("hippoTurbo", drainingState) == "running"
+    check "draining" in controlStatusDescription("hippoTurbo", drainingState)
+
   test "descriptions explain the observed state":
     check controlStatusDescription("discord", ready(true, true)).startsWith("Discord deafened")
     check controlStatusDescription("discord", ready(true, false)) == "Discord muted"

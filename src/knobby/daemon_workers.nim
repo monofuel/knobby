@@ -27,7 +27,7 @@ const
 var
   actionLock: Lock
   pending: PendingActions
-  actionThread, faderThread, deckThread, audioThread, stateThread: Thread[void]
+  actionThread, faderThread, deckThread, audioThread, turboThread, stateThread: Thread[void]
   persistenceThread: Thread[FaderPositions]
   persistenceStopping: Atomic[bool]
 
@@ -179,6 +179,41 @@ proc runAudio() {.thread.} =
       if shouldStop(): break
       sleep(WorkerPollMs)
 
+const
+  HippoLeapHealthUrl = "http://127.0.0.1:1235/health"
+
+proc runHippoTurbo() {.thread.} =
+  ## Observe high-steel HippoLeap systemd and /health readiness independently of audio and input.
+  while not shouldStop():
+    try:
+      let (stateOut, stateCode) = runShellCommand("systemctl --user show -p ActiveState --value " & HippoLeapServiceName)
+      if stateCode != 0:
+        publishHippoTurboObservation(false, false, false, false, "systemctl unavailable")
+      else:
+        let activeState = stateOut.strip()
+        let isActive = activeState == "active"
+        let isActivating = activeState in ["activating", "reloading"]
+        let isDeactivating = activeState == "deactivating"
+        var isReady = false
+        var isDraining = isDeactivating
+        if isActive or isActivating:
+          let (healthOut, healthCode) = runShellCommand("curl -s --max-time 1 " & HippoLeapHealthUrl)
+          if healthCode == 0 and healthOut.strip().len > 0:
+            try:
+              let h = parseJson(healthOut)
+              let st = h{"state"}.getStr()
+              isReady = h{"status"}.getStr() == "ok" and st == "ready" and h{"loaded"}.getBool(false)
+              if st == "draining":
+                isDraining = true
+            except CatchableError:
+              discard
+        publishHippoTurboObservation(isActive, isActivating, isReady, isDraining)
+    except CatchableError as error:
+      publishHippoTurboObservation(false, false, false, false, error.msg)
+    for _ in 0..<RetryMs div WorkerPollMs:
+      if shouldStop(): break
+      sleep(WorkerPollMs)
+
 proc serveState*(server: LocalServer) =
   ## Service subscribers without blocking action workers or retaining update history.
   var
@@ -290,6 +325,7 @@ proc startDeviceWorkers*() =
   createThread(faderThread, runFaders)
   createThread(deckThread, runDeck)
   createThread(audioThread, runAudio)
+  createThread(turboThread, runHippoTurbo)
   createThread(stateThread, runStateServer)
   createThread(persistenceThread, runPersistence, saved)
 
@@ -301,6 +337,7 @@ proc stopDeviceWorkers*() =
   joinThread(faderThread)
   joinThread(deckThread)
   joinThread(audioThread)
+  joinThread(turboThread)
   joinThread(stateThread)
   joinThread(persistenceThread)
   stopObsWorker()

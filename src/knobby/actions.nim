@@ -200,6 +200,23 @@ proc openDiscord() =
     echo fmt"Launching Discord: {DiscordLaunchCommand}"
     launchDetached(DiscordLaunchCommand)
 
+const
+  HippoLeapServiceName* = "hippo-leap.service"
+  HippoLeapDrainUrl* = "http://127.0.0.1:1235/admin/drain"
+
+proc toggleHippoTurbo() =
+  ## Toggle the high-steel HippoLeap Turbo systemd user service with graceful drain on stop.
+  let (stateOut, _) = runShellCommand("systemctl --user show -p ActiveState --value " & HippoLeapServiceName)
+  let activeState = stateOut.strip()
+  if activeState in ["active", "activating", "reloading"]:
+    echo fmt"Hippo Turbo ({activeState}): draining and stopping {HippoLeapServiceName}"
+    launchDetached(
+      "curl -sf --max-time 2 -X POST " & HippoLeapDrainUrl &
+      " >/dev/null 2>&1 || true; systemctl --user stop " & HippoLeapServiceName)
+  else:
+    echo fmt"Hippo Turbo ({activeState}): starting {HippoLeapServiceName}"
+    launchDetached("systemctl --user start " & HippoLeapServiceName)
+
 proc executeButtonAction*(action: JsonNode) =
   ## Execute an already-resolved button action without consulting the current menu.
   case action{"kind"}.getStr()
@@ -214,6 +231,7 @@ proc executeButtonAction*(action: JsonNode) =
   of "openDiscord": openDiscord()
   of "discordAcceptVoice": queueDiscordCall(false)
   of "discordAcceptVideo": queueDiscordCall(true)
+  of "hippoTurbo": toggleHippoTurbo()
   of "mixerOverlay":
     if mixerOverlayStatus(){"visible"}.getBool(): activateMixerOverlay()
   of "obs": discard queueObsOperation(action["operation"].getStr())

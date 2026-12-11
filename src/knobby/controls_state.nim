@@ -18,10 +18,17 @@ type
     error*: string
     observedMs*: int64
     updatedMs*: int64
+  HippoTurboObservation* = object
+    ## The HippoLeap worker's newest view of high-steel's local turbo inference service.
+    observed*: bool
+    serviceActive*, serviceActivating*, ready*, draining*: bool
+    error*: string
+    observedMs*: int64
+    updatedMs*: int64
 
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
-    "discordAcceptVoice", "discordAcceptVideo"]
+    "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo"]
   ControlStaleMs* = 4000
   LiveState* = "live"
   MutedMicState* = "muted"
@@ -41,6 +48,7 @@ var
   controlsLock: Lock
   micShared {.guard: controlsLock.}: MicObservation
   discordShared {.guard: controlsLock.}: DiscordObservation
+  hippoTurboShared {.guard: controlsLock.}: HippoTurboObservation
 
 initLock(controlsLock)
 
@@ -78,6 +86,21 @@ proc publishDiscordObservation*(observation: DiscordObservation) {.gcsafe.} =
   copy.published = true
   {.cast(gcsafe).}:
     withLock controlsLock: deepCopy(discordShared, copy)
+
+proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, draining: bool,
+    error = "") {.gcsafe.} =
+  ## Replace the shared HippoLeap Turbo observation with the newest service and health check.
+  let observation = HippoTurboObservation(
+    observed: true,
+    serviceActive: serviceActive,
+    serviceActivating: serviceActivating,
+    ready: ready,
+    draining: draining,
+    error: error,
+    observedMs: controlClockMs(),
+    updatedMs: wallMs())
+  {.cast(gcsafe).}:
+    withLock controlsLock: deepCopy(hippoTurboShared, observation)
 
 proc isFreshControl(observedMs, nowMs: int64): bool =
   ## Accept an observation made within the staleness window of the reader's clock.
@@ -127,24 +150,51 @@ proc discordStatus*(discord: DiscordObservation, nowMs: int64): JsonNode =
     "running": discord.running, "muted": ready and discord.muted,
     "deafened": ready and discord.deafened, "error": error, "updatedMs": discord.updatedMs}
 
-proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs: int64): JsonNode =
-  ## Combine both control observations into the shared status contract.
-  %*{"systemMic": systemMicStatus(mic, nowMs), "discord": discordStatus(discord, nowMs)}
+proc hippoTurboStatus*(turbo: HippoTurboObservation, nowMs: int64): JsonNode =
+  ## Describe High Steel HippoLeap Turbo as ready, running (starting/draining), off, or unavailable.
+  var
+    state = UnavailableControlState
+    error = turbo.error
+  if not turbo.observed:
+    error = "Waiting for HippoLeap status"
+  elif turbo.error.len > 0:
+    state = UnavailableControlState
+  elif not isFreshControl(turbo.observedMs, nowMs):
+    error = "HippoLeap status is stale"
+  elif turbo.ready and not turbo.draining:
+    state = ReadyState
+    error = ""
+  elif turbo.serviceActive or turbo.serviceActivating or turbo.draining:
+    state = "running"
+    error = ""
+  else:
+    state = "off"
+    error = ""
+  result = %*{"state": state, "active": turbo.serviceActive, "ready": turbo.ready,
+    "draining": turbo.draining, "error": error, "updatedMs": turbo.updatedMs}
+
+proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs: int64,
+    turbo = HippoTurboObservation()): JsonNode =
+  ## Combine control observations into the shared status contract.
+  %*{"systemMic": systemMicStatus(mic, nowMs), "discord": discordStatus(discord, nowMs),
+    "hippoTurbo": hippoTurboStatus(turbo, nowMs)}
 
 proc unavailableControlStatus*(): JsonNode =
   ## Return the status reported before any control has been observed.
   controlStatusJson(MicObservation(), DiscordObservation(), 0)
 
 proc readControlStatus*(): JsonNode {.gcsafe.} =
-  ## Return an owned copy of the microphone and Discord control status.
+  ## Return an owned copy of the microphone, Discord, and HippoLeap Turbo control status.
   var
     mic: MicObservation
     discord: DiscordObservation
+    turbo: HippoTurboObservation
   {.cast(gcsafe).}:
     withLock controlsLock:
       deepCopy(mic, micShared)
       deepCopy(discord, discordShared)
-  result = controlStatusJson(mic, discord, controlClockMs())
+      deepCopy(turbo, hippoTurboShared)
+  result = controlStatusJson(mic, discord, controlClockMs(), turbo)
   result["calls"] = readDiscordCallStatus()
 
 proc readIndicators*(): JsonNode {.gcsafe.} =
@@ -192,6 +242,12 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     elif calls{"state"}.getStr() == "ringing" and
         calls.flag(if action == "discordAcceptVideo": "videoAvailable" else: "voiceAvailable"):
       result = ReadyVisual
+  of "hippoTurbo":
+    case controls{"hippoTurbo"}{"state"}.getStr()
+    of ReadyState: result = ReadyVisual
+    of "running": result = RunningVisual
+    of "off": result = BaseVisual
+    else: result = UnavailableVisual
   else:
     discard
 
@@ -225,6 +281,15 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
         calls.flag(if action == "discordAcceptVideo": "videoAvailable" else: "voiceAvailable"):
       result = if action == "discordAcceptVideo": "Incoming call; answer with video" else: "Incoming call; answer with voice"
     else: result = "Waiting for an incoming call with this answer option"
+  of "hippoTurbo":
+    let turbo = controls{"hippoTurbo"}
+    case turbo{"state"}.getStr()
+    of ReadyState: result = "High Steel HippoLeap Turbo ON; press to drain and stop for gaming"
+    of "running":
+      result = if turbo.flag("draining"): "High Steel HippoLeap draining active requests"
+               else: "High Steel HippoLeap loading onto 7900 XTX"
+    of "off": result = "High Steel HippoLeap Turbo OFF (gaming mode); press to start"
+    else: result = "High Steel HippoLeap status unavailable: " & turbo{"error"}.getStr("Waiting for service status")
   else:
     result = ""
 

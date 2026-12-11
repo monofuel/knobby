@@ -35,7 +35,8 @@ const
   BackKey* = 1
   ActionLabels*: array[ConfigActionKind, string] = ["None", "Command", "Grok",
     "Claude", "FFXIV", "Microphones", "Discord mute", "Open menu", "Back", "Home", "OBS",
-    "Discord deafen", "Open Discord", "Mixer overlay", "Answer voice", "Answer video", "Menu drawer"]
+    "Discord deafen", "Open Discord", "Mixer overlay", "Answer voice", "Answer video",
+    "Menu drawer", "Hippo Turbo"]
   TargetLabels*: array[ButtonTarget, string] = ["Mixer", "Deck", "Both"]
   DeviceLabels*: array[ButtonDevice, string] = ["Arduino mixer", "Stream Deck"]
   StaleCode* = "stale"
@@ -146,6 +147,7 @@ proc controlStates*(kind: string): seq[string] =
   of "discordDeafen": @["deafened", "unavailable"]
   of "openDiscord": @["running", "ready"]
   of "discordAcceptVoice", "discordAcceptVideo": @["ready", "unavailable"]
+  of "hippoTurbo": @["running", "ready", "unavailable"]
   else: @[]
 
 proc entryStates*(entry: JsonNode): seq[string] =
