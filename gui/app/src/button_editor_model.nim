@@ -149,10 +149,8 @@ proc controlStates*(kind: string): seq[string] =
   of "openDiscord": @["running", "ready"]
   of "discordAcceptVoice", "discordAcceptVideo": @["ready", "unavailable"]
   of "hippoTurbo", "comfyRachaHighSteel", "comfyRachaAzem",
-      "comfyMonofuelHighSteel", "comfyMonofuelAzem":
+      "comfyMonofuelHighSteel", "comfyMonofuelAzem", "rachaDesktop":
     @["running", "ready", "unavailable"]
-  of "rachaDesktop":
-    @["ready", "unavailable"]
   else: @[]
 
 proc entryStates*(entry: JsonNode): seq[string] =

@@ -8,14 +8,16 @@ const DefaultAssetsDirectory = currentSourcePath().parentDir().parentDir() / "as
 
 proc main() =
   ## Import Racha artwork and install the Racha submenu through the daemon's revision-checked transaction.
-  let args = commandLineParams()
-  if args != @["--apply"]:
-    quit("Usage: setup_racha_buttons --apply", 2)
+  let
+    args = commandLineParams()
+    refreshArtwork = args == @["--apply", "--refresh-art"]
+  if args != @["--apply"] and not refreshArtwork:
+    quit("Usage: setup_racha_buttons --apply [--refresh-art]", 2)
   let current = requireConfigResult(requestConfig("config.get"))["envelope"]["config"]
   var artwork = initTable[string, string]()
   let names = rachaArtworkNames()
   for name in names: artwork[name] = "assets/" & name.extractFilename() & ".png"
-  let preview = installRachaMenu(current, artwork)
+  let preview = installRachaMenu(current, artwork, refreshArtwork = refreshArtwork)
   if preview == current:
     echo "Racha menu is already installed; existing edits were preserved."
     return
@@ -23,7 +25,7 @@ proc main() =
     artwork[name] = runConfigOperation("config.importAsset",
       %*{"source": DefaultAssetsDirectory / (name & ".png")})["path"].getStr()
   let envelope = requireConfigResult(requestConfig("config.get"))["envelope"]
-  envelope["config"] = installRachaMenu(envelope["config"], artwork)
+  envelope["config"] = installRachaMenu(envelope["config"], artwork, refreshArtwork = refreshArtwork)
   echo runConfigOperation("config.apply", %*{"envelope": envelope})
 
 when isMainModule:

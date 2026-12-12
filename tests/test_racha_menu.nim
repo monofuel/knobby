@@ -31,19 +31,41 @@ suite "racha menu":
     let art = sampleArtwork()
     let updated = installRachaMenu(baseConfig(), art)
     check buttonAt(updated, "root", "deck", RachaRootKey)["action"]["menu"].getStr() == RachaMenuId
-    check buttonAt(updated, RachaMenuId, "deck", 2)["action"]["kind"].getStr() == "rachaDesktop"
+    let desktopBtn = buttonAt(updated, RachaMenuId, "deck", 2)
+    check desktopBtn["action"]["kind"].getStr() == "rachaDesktop"
+    check desktopBtn["visual"]["states"]["running"].getStr() == art["racha/desktop-running"]
     check buttonAt(updated, RachaMenuId, "deck", 3)["action"]["kind"].getStr() == "command"
     check buttonAt(updated, RachaMenuId, "deck", 6)["title"].getStr() == "Monk"
     check buttonAt(updated, RachaMenuId, "deck", 15)["action"]["kind"].getStr() == "back"
     # Second install is an exact no-op.
     check installRachaMenu(updated, art) == updated
+    # Existing menu missing the running pending state receives it additively.
+    var legacy = parseJson($updated)
+    for menu in legacy["menus"]:
+      if menu["id"].getStr() == RachaMenuId:
+        for btn in menu["deck"]:
+          if btn["key"].getInt() == 2:
+            btn["visual"]["states"].delete("running")
+    let backfilled = installRachaMenu(legacy, art)
+    check buttonAt(backfilled, RachaMenuId, "deck", 2)["visual"]["states"]["running"].getStr() ==
+      art["racha/desktop-running"]
 
-  test "rachaDesktop control status maps running/off/stale accurately":
+  test "rachaDesktop control status maps running/pending/off/stale accurately":
     let runningObs = RachaDesktopObservation(observed: true, running: true, observedMs: 1000, updatedMs: 1000)
+    let pendingStartObs = RachaDesktopObservation(
+      observed: true, running: false, pending: ptStarting, pendingUntilMs: 5000, observedMs: 1000, updatedMs: 1000)
+    let pendingStopObs = RachaDesktopObservation(
+      observed: true, running: true, pending: ptStopping, pendingUntilMs: 5000, observedMs: 1000, updatedMs: 1000)
     let offObs = RachaDesktopObservation(observed: true, running: false, observedMs: 1000, updatedMs: 1000)
     let onControls = controlStatusJson(MicObservation(), DiscordObservation(), 1500, rachaDesktop = runningObs)
+    let startControls = controlStatusJson(MicObservation(), DiscordObservation(), 1500, rachaDesktop = pendingStartObs)
+    let stopControls = controlStatusJson(MicObservation(), DiscordObservation(), 1500, rachaDesktop = pendingStopObs)
     let offControls = controlStatusJson(MicObservation(), DiscordObservation(), 1500, rachaDesktop = offObs)
     let staleControls = controlStatusJson(MicObservation(), DiscordObservation(), 20_000, rachaDesktop = runningObs)
     check controlVisualState("rachaDesktop", onControls) == "ready"
+    check controlVisualState("rachaDesktop", startControls) == "running"
+    check "starting" in controlStatusDescription("rachaDesktop", startControls)
+    check controlVisualState("rachaDesktop", stopControls) == "running"
+    check "stopping" in controlStatusDescription("rachaDesktop", stopControls)
     check controlVisualState("rachaDesktop", offControls) == ""
     check controlVisualState("rachaDesktop", staleControls) == "unavailable"

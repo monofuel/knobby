@@ -28,6 +28,7 @@ proc rachaArtworkNames*(): seq[string] =
   for name in RachaStaticArtwork:
     result.add(name)
   result.add(RachaDesktopPrefix)
+  result.add(RachaDesktopPrefix & "-running")
   result.add(RachaDesktopPrefix & "-ready")
   result.add(RachaDesktopPrefix & "-unavailable")
 
@@ -44,12 +45,14 @@ proc statefulDesktopFace(key: int, artwork: Table[string, string]): JsonNode =
       "image": artwork[RachaDesktopPrefix],
       "showTitle": false,
       "states": {
+        "running": artwork[RachaDesktopPrefix & "-running"],
         "ready": artwork[RachaDesktopPrefix & "-ready"],
         "unavailable": artwork[RachaDesktopPrefix & "-unavailable"]
       }
     }}
 
-proc installRachaMenu*(source: JsonNode, artwork: Table[string, string]): JsonNode =
+proc installRachaMenu*(source: JsonNode, artwork: Table[string, string],
+    refreshArtwork = false): JsonNode =
   ## Add the Racha Desktop submenu on Home key 10 without touching other pages or occupied keys.
   result = parseJson($source)
   var root, existing: JsonNode
@@ -67,6 +70,18 @@ proc installRachaMenu*(source: JsonNode, artwork: Table[string, string]): JsonNo
   if not existing.isNil:
     if slot < 0 or root["deck"][slot]["action"] != action:
       raise newException(ValueError, "An unrelated Racha menu already exists.")
+    for button in existing["deck"]:
+      if button{"action"}{"kind"}.getStr() == "rachaDesktop":
+        let visual = button{"visual"}
+        if not visual.isNil and visual.kind == JObject:
+          if visual{"states"}.isNil or visual["states"].kind != JObject:
+            visual["states"] = newJObject()
+          if refreshArtwork or not visual["states"].hasKey("running"):
+            visual["states"]["running"] = %artwork[RachaDesktopPrefix & "-running"]
+          if refreshArtwork:
+            visual["image"] = %artwork[RachaDesktopPrefix]
+            visual["states"]["ready"] = %artwork[RachaDesktopPrefix & "-ready"]
+            visual["states"]["unavailable"] = %artwork[RachaDesktopPrefix & "-unavailable"]
   else:
     let home = parseJson($buttonAt(result, "deck-navigation", "deck", 1))
     let toggle = parseJson($buttonAt(result, "obs", "deck", 5))

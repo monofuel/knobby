@@ -3,6 +3,9 @@ import
   ./[audio_status, discord_calls, obs_state]
 
 type
+  PendingTransition* = enum
+    ## Pending user-initiated toggle transition shown immediately until polling observes the target state.
+    ptNone, ptStarting, ptStopping
   MicObservation* = object
     ## Counts from the newest audio worker observation of real microphones.
     observed*: bool
@@ -22,6 +25,8 @@ type
     ## The HippoLeap worker's newest view of high-steel's local turbo inference service.
     observed*: bool
     serviceActive*, serviceActivating*, ready*, draining*, blockedByComfy*: bool
+    pending*: PendingTransition
+    pendingUntilMs*: int64
     error*: string
     observedMs*: int64
     updatedMs*: int64
@@ -29,6 +34,8 @@ type
     ## Observed state of one ComfyUI instance on high-steel or Azem.
     observed*: bool
     running*, ready*, blockedByTurbo*, locked*: bool
+    pending*: PendingTransition
+    pendingUntilMs*: int64
     error*: string
     observedMs*: int64
     updatedMs*: int64
@@ -43,6 +50,8 @@ type
     ## Live process observation for Racha Desktop on high-steel.
     observed*: bool
     running*: bool
+    pending*: PendingTransition
+    pendingUntilMs*: int64
     error*: string
     observedMs*: int64
     updatedMs*: int64
@@ -53,6 +62,9 @@ const
     "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem",
     "rachaDesktop"]
   ControlStaleMs* = 4000
+  ComfyPendingWindowMs* = 60_000'i64
+  HippoTurboPendingWindowMs* = 60_000'i64
+  RachaDesktopPendingWindowMs* = 20_000'i64
   LiveState* = "live"
   MutedMicState* = "muted"
   MixedState* = "mixed"
@@ -112,10 +124,89 @@ proc publishDiscordObservation*(observation: DiscordObservation) {.gcsafe.} =
   {.cast(gcsafe).}:
     withLock controlsLock: deepCopy(discordShared, copy)
 
+proc reconcilePending*(prevPending: PendingTransition, prevUntilMs, nowMs: int64,
+    targetReached: bool): tuple[pending: PendingTransition, untilMs: int64] =
+  ## Keep an active pending transition until its target state is observed or its window expires.
+  if prevPending == ptNone or targetReached or nowMs >= prevUntilMs:
+    result = (ptNone, 0'i64)
+  else:
+    result = (prevPending, prevUntilMs)
+
+proc markHippoTurboPending*(pending: PendingTransition, windowMs = HippoTurboPendingWindowMs) {.gcsafe.} =
+  ## Mark high-steel HippoLeap Turbo as immediately pending a start or stop transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      if not hippoTurboShared.observed:
+        hippoTurboShared.observed = true
+        hippoTurboShared.observedMs = nowMono
+      hippoTurboShared.pending = pending
+      hippoTurboShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
+      hippoTurboShared.updatedMs = nowWall
+
+proc markComfyPending*(action: string, pending: PendingTransition,
+    windowMs = ComfyPendingWindowMs) {.gcsafe.} =
+  ## Mark one ComfyUI toggle as immediately pending a start or stop transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      let target =
+        case action
+        of "comfyRachaHighSteel": addr comfyShared.rachaHighSteel
+        of "comfyRachaAzem": addr comfyShared.rachaAzem
+        of "comfyMonofuelHighSteel": addr comfyShared.monofuelHighSteel
+        of "comfyMonofuelAzem": addr comfyShared.monofuelAzem
+        else: nil
+      if not target.isNil:
+        if not target[].observed:
+          target[].observed = true
+          target[].observedMs = nowMono
+        target[].pending = pending
+        target[].pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
+        target[].updatedMs = nowWall
+
+proc comfyCachedRunning*(action: string): bool {.gcsafe.} =
+  ## Report whether the last polled observation saw the given ComfyUI instance running or ready.
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      case action
+      of "comfyRachaHighSteel":
+        result = comfyShared.rachaHighSteel.running or comfyShared.rachaHighSteel.ready
+      of "comfyRachaAzem":
+        result = comfyShared.rachaAzem.running or comfyShared.rachaAzem.ready
+      of "comfyMonofuelHighSteel":
+        result = comfyShared.monofuelHighSteel.running or comfyShared.monofuelHighSteel.ready
+      of "comfyMonofuelAzem":
+        result = comfyShared.monofuelAzem.running or comfyShared.monofuelAzem.ready
+      else:
+        result = false
+
+proc markRachaDesktopPending*(pending: PendingTransition,
+    windowMs = RachaDesktopPendingWindowMs) {.gcsafe.} =
+  ## Mark Racha Desktop as immediately pending a start or stop transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      if not rachaDesktopShared.observed:
+        rachaDesktopShared.observed = true
+        rachaDesktopShared.observedMs = nowMono
+      rachaDesktopShared.pending = pending
+      rachaDesktopShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
+      rachaDesktopShared.updatedMs = nowWall
+
 proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, draining: bool,
     error = "", blockedByComfy = false) {.gcsafe.} =
-  ## Replace the shared HippoLeap Turbo observation with the newest service and health check.
-  let observation = HippoTurboObservation(
+  ## Replace the shared HippoLeap Turbo observation while reconciling any pending transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  var observation = HippoTurboObservation(
     observed: true,
     serviceActive: serviceActive,
     serviceActivating: serviceActivating,
@@ -123,13 +214,41 @@ proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, drai
     draining: draining,
     blockedByComfy: blockedByComfy,
     error: error,
-    observedMs: controlClockMs(),
-    updatedMs: wallMs())
+    observedMs: nowMono,
+    updatedMs: nowWall)
   {.cast(gcsafe).}:
-    withLock controlsLock: deepCopy(hippoTurboShared, observation)
+    withLock controlsLock:
+      let targetReached =
+        case hippoTurboShared.pending
+        of ptNone: true
+        of ptStarting:
+          (ready and not draining) or error.len > 0 or
+            (not serviceActive and not serviceActivating and blockedByComfy)
+        of ptStopping:
+          (not serviceActive and not serviceActivating and not draining) or error.len > 0
+      let reconciled = reconcilePending(
+        hippoTurboShared.pending, hippoTurboShared.pendingUntilMs, nowMono, targetReached)
+      observation.pending = reconciled.pending
+      observation.pendingUntilMs = reconciled.untilMs
+      deepCopy(hippoTurboShared, observation)
+
+proc reconcileComfyInstance(incoming: var ComfyInstanceObservation,
+    previous: ComfyInstanceObservation, nowMono: int64) =
+  ## Preserve a ComfyUI instance's pending start/stop flag until the target state is observed.
+  let targetReached =
+    case previous.pending
+    of ptNone: true
+    of ptStarting:
+      incoming.ready or incoming.error.len > 0 or
+        (not incoming.running and (incoming.blockedByTurbo or incoming.locked))
+    of ptStopping:
+      (not incoming.running and not incoming.ready) or incoming.error.len > 0
+  let reconciled = reconcilePending(previous.pending, previous.pendingUntilMs, nowMono, targetReached)
+  incoming.pending = reconciled.pending
+  incoming.pendingUntilMs = reconciled.untilMs
 
 proc publishComfyObservation*(observation: ComfyObservation) {.gcsafe.} =
-  ## Replace the shared Monolab ComfyUI observation with the newest worker poll.
+  ## Replace the shared Monolab ComfyUI observation while reconciling any pending transitions.
   let
     nowMono = controlClockMs()
     nowWall = wallMs()
@@ -140,19 +259,37 @@ proc publishComfyObservation*(observation: ComfyObservation) {.gcsafe.} =
     if entry[].observedMs == 0: entry[].observedMs = nowMono
     if entry[].updatedMs == 0: entry[].updatedMs = nowWall
   {.cast(gcsafe).}:
-    withLock controlsLock: deepCopy(comfyShared, stamped)
+    withLock controlsLock:
+      reconcileComfyInstance(stamped.rachaHighSteel, comfyShared.rachaHighSteel, nowMono)
+      reconcileComfyInstance(stamped.rachaAzem, comfyShared.rachaAzem, nowMono)
+      reconcileComfyInstance(stamped.monofuelHighSteel, comfyShared.monofuelHighSteel, nowMono)
+      reconcileComfyInstance(stamped.monofuelAzem, comfyShared.monofuelAzem, nowMono)
+      deepCopy(comfyShared, stamped)
 
 proc publishRachaDesktopObservation*(running: bool, error = "") {.gcsafe.} =
-  ## Replace the shared Racha Desktop observation with the newest worker poll.
-  let obs = RachaDesktopObservation(
+  ## Replace the shared Racha Desktop observation while reconciling any pending transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  var obs = RachaDesktopObservation(
     observed: true,
     running: running,
     error: error,
-    observedMs: controlClockMs(),
-    updatedMs: wallMs()
+    observedMs: nowMono,
+    updatedMs: nowWall
   )
   {.cast(gcsafe).}:
-    withLock controlsLock: deepCopy(rachaDesktopShared, obs)
+    withLock controlsLock:
+      let targetReached =
+        case rachaDesktopShared.pending
+        of ptNone: true
+        of ptStarting: running or error.len > 0
+        of ptStopping: (not running) or error.len > 0
+      let reconciled = reconcilePending(
+        rachaDesktopShared.pending, rachaDesktopShared.pendingUntilMs, nowMono, targetReached)
+      obs.pending = reconciled.pending
+      obs.pendingUntilMs = reconciled.untilMs
+      deepCopy(rachaDesktopShared, obs)
 
 proc isFreshControl(observedMs, nowMs: int64): bool =
   ## Accept an observation made within the staleness window of the reader's clock.
@@ -207,17 +344,23 @@ proc hippoTurboStatus*(turbo: HippoTurboObservation, nowMs: int64): JsonNode =
   var
     state = UnavailableControlState
     error = turbo.error
+    stopping = false
   if not turbo.observed:
     error = "Waiting for HippoLeap status"
   elif turbo.error.len > 0:
     state = UnavailableControlState
   elif not isFreshControl(turbo.observedMs, nowMs):
     error = "HippoLeap status is stale"
+  elif turbo.pending != ptNone and nowMs < turbo.pendingUntilMs:
+    state = "running"
+    stopping = turbo.pending == ptStopping
+    error = ""
   elif turbo.ready and not turbo.draining:
     state = ReadyState
     error = ""
   elif turbo.serviceActive or turbo.serviceActivating or turbo.draining:
     state = "running"
+    stopping = turbo.draining
     error = ""
   elif turbo.blockedByComfy:
     state = UnavailableControlState
@@ -226,20 +369,26 @@ proc hippoTurboStatus*(turbo: HippoTurboObservation, nowMs: int64): JsonNode =
     state = "off"
     error = ""
   result = %*{"state": state, "active": turbo.serviceActive, "ready": turbo.ready,
-    "draining": turbo.draining, "blockedByComfy": turbo.blockedByComfy,
+    "draining": turbo.draining or stopping, "stopping": stopping,
+    "blockedByComfy": turbo.blockedByComfy,
     "error": error, "updatedMs": turbo.updatedMs}
 
 proc comfyInstanceStatus*(inst: ComfyInstanceObservation, nowMs: int64): JsonNode =
-  ## Describe one ComfyUI instance as ready, running (starting), off, or unavailable.
+  ## Describe one ComfyUI instance as ready, running (starting/stopping), off, or unavailable.
   var
     state = UnavailableControlState
     error = inst.error
+    stopping = false
   if not inst.observed:
     error = "Waiting for ComfyUI status"
   elif inst.error.len > 0:
     state = UnavailableControlState
   elif not isFreshControl(inst.observedMs, nowMs):
     error = "ComfyUI status is stale"
+  elif inst.pending != ptNone and nowMs < inst.pendingUntilMs:
+    state = "running"
+    stopping = inst.pending == ptStopping
+    error = ""
   elif inst.ready:
     state = ReadyState
     error = ""
@@ -256,27 +405,34 @@ proc comfyInstanceStatus*(inst: ComfyInstanceObservation, nowMs: int64): JsonNod
     state = "off"
     error = ""
   result = %*{"state": state, "running": inst.running, "ready": inst.ready,
+    "stopping": stopping,
     "blockedByTurbo": inst.blockedByTurbo, "locked": inst.locked,
     "error": error, "updatedMs": inst.updatedMs}
 
 proc rachaDesktopStatus*(rd: RachaDesktopObservation, nowMs: int64): JsonNode =
-  ## Describe Racha Desktop on high-steel as ready (running), off, or unavailable.
+  ## Describe Racha Desktop on high-steel as ready (on), running (starting/stopping), off, or unavailable.
   var
     state = UnavailableControlState
     error = rd.error
+    stopping = false
   if not rd.observed:
     error = "Waiting for Racha Desktop status"
   elif nowMs - rd.observedMs > ControlStaleMs * 3:
     error = "Racha Desktop status is stale"
   elif rd.error.len > 0:
     discard
+  elif rd.pending != ptNone and nowMs < rd.pendingUntilMs:
+    state = "running"
+    stopping = rd.pending == ptStopping
+    error = ""
   elif rd.running:
     state = ReadyState
     error = ""
   else:
     state = "off"
     error = ""
-  result = %*{"state": state, "running": rd.running, "error": error, "updatedMs": rd.updatedMs}
+  result = %*{"state": state, "running": rd.running, "stopping": stopping,
+    "error": error, "updatedMs": rd.updatedMs}
 
 proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs: int64,
     turbo = HippoTurboObservation(), comfy = ComfyObservation(),
@@ -372,6 +528,7 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
   of "rachaDesktop":
     case controls{"rachaDesktop"}{"state"}.getStr()
     of ReadyState: result = ReadyVisual
+    of "running": result = RunningVisual
     of "off": result = BaseVisual
     else: result = UnavailableVisual
   else:
@@ -430,13 +587,16 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
         else: "Monofuel ComfyUI on Azem (:8189)"
     case inst{"state"}.getStr()
     of ReadyState: result = label & " ON; press to stop"
-    of "running": result = label & " starting"
+    of "running":
+      result = label & (if inst.flag("stopping"): " stopping" else: " starting")
     of "off": result = label & " OFF; press to start"
     else: result = label & " unavailable: " & inst{"error"}.getStr("Waiting for status")
   of "rachaDesktop":
     let rd = controls{"rachaDesktop"}
     case rd{"state"}.getStr()
     of ReadyState: result = "Racha Desktop ON; press to stop"
+    of "running":
+      result = if rd.flag("stopping"): "Racha Desktop stopping" else: "Racha Desktop starting"
     of "off": result = "Racha Desktop OFF; press to start"
     else: result = "Racha Desktop status unavailable: " & rd{"error"}.getStr("Waiting for status")
   else:

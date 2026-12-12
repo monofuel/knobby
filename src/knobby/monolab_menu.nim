@@ -46,7 +46,8 @@ proc findExistingHippoTurbo(rootMenu: JsonNode): JsonNode =
       return parseJson($button)
   nil
 
-proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string]): JsonNode =
+proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
+    refreshArtwork = false): JsonNode =
   ## Add Monolab ComfyUI controls without replacing other pages, MIDI bindings, or an occupied Home entry.
   result = parseJson($source)
   var root, existing: JsonNode
@@ -64,6 +65,19 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string]): Json
   if not existing.isNil:
     if slot < 0 or root["deck"][slot]["action"] != action:
       raise newException(ValueError, "An unrelated Monolab menu already exists.")
+    if refreshArtwork:
+      for button in existing["deck"]:
+        let kind = button{"action"}{"kind"}.getStr()
+        for control in MonolabComfyControls:
+          if kind == control.kind:
+            let visual = button{"visual"}
+            if not visual.isNil and visual.kind == JObject:
+              if visual{"states"}.isNil or visual["states"].kind != JObject:
+                visual["states"] = newJObject()
+              visual["image"] = %artwork[control.prefix]
+              visual["states"]["running"] = %artwork[control.prefix & "-running"]
+              visual["states"]["ready"] = %artwork[control.prefix & "-ready"]
+              visual["states"]["unavailable"] = %artwork[control.prefix & "-unavailable"]
   else:
     let home = parseJson($buttonAt(result, "deck-navigation", "deck", 1))
     let toggle = parseJson($buttonAt(result, "obs", "deck", 5))

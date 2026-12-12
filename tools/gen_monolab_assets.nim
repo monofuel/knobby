@@ -49,7 +49,7 @@ proc main() =
   ]
   const states = [
     (suffix: "", border: "#475569", bg: "#0b0f17", accent: "#94a3b8", tag: "OFF"),
-    (suffix: "-running", border: "#f59e0b", bg: "#1c1304", accent: "#fde68a", tag: "BOOT"),
+    (suffix: "-running", border: "#f59e0b", bg: "#1c1304", accent: "#fde68a", tag: "WAIT"),
     (suffix: "-ready", border: "#10b981", bg: "#061b14", accent: "#6ee7b7", tag: "ON"),
     (suffix: "-unavailable", border: "#ef4444", bg: "#1d0707", accent: "#fca5a5", tag: "BLOCK"),
   ]

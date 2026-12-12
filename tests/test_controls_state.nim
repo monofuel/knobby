@@ -140,6 +140,97 @@ suite "control visual selection":
       check controlVisualState(kind, allOff) == ""
       check "OFF" in controlStatusDescription(kind, allOff)
 
+  test "toggle controls enter pending running state immediately on start and stop until observed or expired":
+    let comfyPending = ComfyObservation(
+      rachaHighSteel: ComfyInstanceObservation(
+        observed: true, running: false, ready: false,
+        pending: ptStarting, pendingUntilMs: 5000, observedMs: 1000),
+      rachaAzem: ComfyInstanceObservation(
+        observed: true, running: true, ready: true,
+        pending: ptStopping, pendingUntilMs: 5000, observedMs: 1000),
+      monofuelHighSteel: ComfyInstanceObservation(
+        observed: true, running: true, ready: true,
+        pending: ptStopping, pendingUntilMs: 5000, observedMs: 1000),
+      monofuelAzem: ComfyInstanceObservation(
+        observed: true, running: false, ready: false,
+        pending: ptStarting, pendingUntilMs: 5000, observedMs: 1000))
+    let activeStatus = controlStatusJson(MicObservation(), DiscordObservation(), 2000,
+      HippoTurboObservation(observed: true, serviceActive: true, ready: true,
+        pending: ptStopping, pendingUntilMs: 5000, observedMs: 1000),
+      comfyPending,
+      RachaDesktopObservation(observed: true, running: false,
+        pending: ptStarting, pendingUntilMs: 5000, observedMs: 1000))
+    check controlVisualState("comfyRachaHighSteel", activeStatus) == "running"
+    check "starting" in controlStatusDescription("comfyRachaHighSteel", activeStatus)
+    check controlVisualState("comfyRachaAzem", activeStatus) == "running"
+    check "stopping" in controlStatusDescription("comfyRachaAzem", activeStatus)
+    check controlVisualState("comfyMonofuelHighSteel", activeStatus) == "running"
+    check "stopping" in controlStatusDescription("comfyMonofuelHighSteel", activeStatus)
+    check controlVisualState("comfyMonofuelAzem", activeStatus) == "running"
+    check "starting" in controlStatusDescription("comfyMonofuelAzem", activeStatus)
+    check controlVisualState("hippoTurbo", activeStatus) == "running"
+    check "draining" in controlStatusDescription("hippoTurbo", activeStatus)
+    check controlVisualState("rachaDesktop", activeStatus) == "running"
+    check "starting" in controlStatusDescription("rachaDesktop", activeStatus)
+
+    let expiredStatus = controlStatusJson(MicObservation(), DiscordObservation(), 5000,
+      HippoTurboObservation(observed: true, serviceActive: true, ready: true,
+        pending: ptStopping, pendingUntilMs: 5000, observedMs: 4500),
+      ComfyObservation(
+        rachaHighSteel: ComfyInstanceObservation(
+          observed: true, running: false, ready: false,
+          pending: ptStarting, pendingUntilMs: 5000, observedMs: 4500),
+        rachaAzem: ComfyInstanceObservation(
+          observed: true, running: true, ready: true,
+          pending: ptStopping, pendingUntilMs: 5000, observedMs: 4500),
+        monofuelHighSteel: ComfyInstanceObservation(observed: true, observedMs: 4500),
+        monofuelAzem: ComfyInstanceObservation(observed: true, observedMs: 4500)),
+      RachaDesktopObservation(observed: true, running: false,
+        pending: ptStarting, pendingUntilMs: 5000, observedMs: 4500))
+    check controlVisualState("comfyRachaHighSteel", expiredStatus) == ""
+    check controlVisualState("comfyRachaAzem", expiredStatus) == "ready"
+    check controlVisualState("hippoTurbo", expiredStatus) == "ready"
+    check controlVisualState("rachaDesktop", expiredStatus) == ""
+
+    check reconcilePending(ptStopping, 5000, 2000, false) == (ptStopping, 5000'i64)
+    check reconcilePending(ptStopping, 5000, 2000, true) == (ptNone, 0'i64)
+    check reconcilePending(ptStarting, 5000, 5000, false) == (ptNone, 0'i64)
+
+  test "shared publish reconciles ComfyUI and Racha Desktop pending transitions":
+    publishComfyObservation(ComfyObservation(
+      rachaHighSteel: ComfyInstanceObservation(observed: true, running: true, ready: true),
+      rachaAzem: ComfyInstanceObservation(observed: true),
+      monofuelHighSteel: ComfyInstanceObservation(observed: true, running: true, ready: true),
+      monofuelAzem: ComfyInstanceObservation(observed: true)))
+    markComfyPending("comfyMonofuelHighSteel", ptStopping)
+    check controlVisualState("comfyMonofuelHighSteel", readControlStatus()) == "running"
+    # While the container is still shutting down, polling preserves pending yellow.
+    publishComfyObservation(ComfyObservation(
+      rachaHighSteel: ComfyInstanceObservation(observed: true, running: true, ready: true),
+      rachaAzem: ComfyInstanceObservation(observed: true),
+      monofuelHighSteel: ComfyInstanceObservation(observed: true, running: true, ready: true),
+      monofuelAzem: ComfyInstanceObservation(observed: true)))
+    check controlVisualState("comfyMonofuelHighSteel", readControlStatus()) == "running"
+    # Once polling observes the container stopped, pending clears to OFF.
+    publishComfyObservation(ComfyObservation(
+      rachaHighSteel: ComfyInstanceObservation(observed: true, running: true, ready: true),
+      rachaAzem: ComfyInstanceObservation(observed: true),
+      monofuelHighSteel: ComfyInstanceObservation(observed: true, running: false, ready: false),
+      monofuelAzem: ComfyInstanceObservation(observed: true)))
+    check controlVisualState("comfyMonofuelHighSteel", readControlStatus()) == ""
+
+    publishRachaDesktopObservation(running = false)
+    markRachaDesktopPending(ptStarting)
+    check controlVisualState("rachaDesktop", readControlStatus()) == "running"
+    publishRachaDesktopObservation(running = false)
+    check controlVisualState("rachaDesktop", readControlStatus()) == "running"
+    publishRachaDesktopObservation(running = true)
+    check controlVisualState("rachaDesktop", readControlStatus()) == "ready"
+    markRachaDesktopPending(ptStopping)
+    check controlVisualState("rachaDesktop", readControlStatus()) == "running"
+    publishRachaDesktopObservation(running = false)
+    check controlVisualState("rachaDesktop", readControlStatus()) == ""
+
   test "descriptions explain the observed state":
     check controlStatusDescription("discord", ready(true, true)).startsWith("Discord deafened")
     check controlStatusDescription("discord", ready(true, false)) == "Discord muted"

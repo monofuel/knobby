@@ -6,14 +6,16 @@ const DefaultAssetsDirectory = currentSourcePath().parentDir().parentDir() / "as
 
 proc main() =
   ## Import Monolab artwork and install the Monolab submenu through the daemon's revision-checked transaction.
-  let args = commandLineParams()
-  if args != @["--apply"]:
-    quit("Usage: setup_monolab_buttons --apply", 2)
+  let
+    args = commandLineParams()
+    refreshArtwork = args == @["--apply", "--refresh-art"]
+  if args != @["--apply"] and not refreshArtwork:
+    quit("Usage: setup_monolab_buttons --apply [--refresh-art]", 2)
   let current = requireConfigResult(requestConfig("config.get"))["envelope"]["config"]
   var artwork = initTable[string, string]()
   let names = monolabArtworkNames()
   for name in names: artwork[name] = "assets/" & name.extractFilename() & ".png"
-  let preview = installMonolabMenu(current, artwork)
+  let preview = installMonolabMenu(current, artwork, refreshArtwork = refreshArtwork)
   if preview == current:
     echo "Monolab is already installed; existing edits were preserved."
     return
@@ -21,7 +23,7 @@ proc main() =
     artwork[name] = runConfigOperation("config.importAsset",
       %*{"source": DefaultAssetsDirectory / (name & ".png")})["path"].getStr()
   let envelope = requireConfigResult(requestConfig("config.get"))["envelope"]
-  envelope["config"] = installMonolabMenu(envelope["config"], artwork)
+  envelope["config"] = installMonolabMenu(envelope["config"], artwork, refreshArtwork = refreshArtwork)
   echo runConfigOperation("config.apply", %*{"envelope": envelope})
 
 when isMainModule:

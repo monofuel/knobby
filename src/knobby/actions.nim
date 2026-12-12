@@ -1,7 +1,7 @@
 import
   std/[json, locks, os, osproc, streams, strformat, strutils, tables],
-  ./[audio_outputs, bindings, common, discord_calls, discord_worker, midi_events, obs_worker, overlay_activation,
-    overlay_state, runtime]
+  ./[audio_outputs, bindings, common, controls_state, discord_calls, discord_worker,
+    midi_events, obs_worker, overlay_activation, overlay_state, runtime]
 
 export bindings.isSteamGame
 
@@ -205,16 +205,40 @@ const
   HippoLeapDrainUrl* = "http://127.0.0.1:1235/admin/drain"
   RachaComfyContainer* = "racha-comfyui"
   MonofuelComfyContainer* = "code_amd-comfyui-1"
+  MonofuelComfyRoot* = "/mnt/steel-chest/Monolab/Home/monofuel/Documents/AI/comfyui"
   AzemSshTarget* = "monofuel@10.11.2.22"
   AzemComfyHost* = "10.11.2.22"
   RachaComfyPort* = 8188
   MonofuelComfyPort* = 8189
+  RachaDesktopCtlPath = "/home/monofuel/.local/bin/racha-desktop-ctl"
 
 proc isLocalDockerRunning*(containerName: string): bool =
   ## Report whether a local Docker container on high-steel is currently running.
   let (outText, code) = runShellCommand(
     "docker container inspect -f '{{.State.Running}}' " & quoteShell(containerName) & " 2>/dev/null")
   code == 0 and outText.strip() == "true"
+
+proc isMonofuelGocryptfsUnlocked*(): bool =
+  ## Report whether Monofuel's encrypted ComfyUI input and output mounts are unlocked.
+  let (_, inCode) = runShellCommand("findmnt -rn -M " & MonofuelComfyRoot & "/input -t fuse.gocryptfs >/dev/null 2>&1")
+  if inCode != 0: return false
+  let (_, outCode) = runShellCommand("findmnt -rn -M " & MonofuelComfyRoot & "/output -t fuse.gocryptfs >/dev/null 2>&1")
+  outCode == 0
+
+proc isRachaDesktopRunning*(): bool =
+  ## Check whether Racha Desktop is alive via its XDG runtime PID file and /proc cmdline.
+  let runtimeDir = getEnv("XDG_RUNTIME_DIR", "/tmp")
+  let pidPath = runtimeDir / "racha_desktop.pid"
+  if not fileExists(pidPath):
+    return false
+  try:
+    let pid = readFile(pidPath).strip()
+    if pid.len == 0:
+      return false
+    let cmdPath = "/proc" / pid / "cmdline"
+    fileExists(cmdPath) and "racha_desktop" in readFile(cmdPath)
+  except CatchableError:
+    false
 
 proc isHighSteelComfyRunning*(): bool =
   ## Report whether either Racha or personal Monofuel ComfyUI is running on high-steel.
@@ -231,6 +255,7 @@ proc toggleHippoTurbo() =
   let activeState = stateOut.strip()
   if activeState in ["active", "activating", "reloading"]:
     echo fmt"Hippo Turbo ({activeState}): draining and stopping {HippoLeapServiceName}"
+    markHippoTurboPending(ptStopping)
     launchDetached(
       "curl -sf --max-time 2 -X POST " & HippoLeapDrainUrl &
       " >/dev/null 2>&1 || true; systemctl --user stop " & HippoLeapServiceName)
@@ -238,17 +263,22 @@ proc toggleHippoTurbo() =
     echo "Hippo Turbo blocked: ComfyUI is running on high-steel; stop ComfyUI first."
   else:
     echo fmt"Hippo Turbo ({activeState}): starting {HippoLeapServiceName}"
+    markHippoTurboPending(ptStarting)
     launchDetached("systemctl --user start " & HippoLeapServiceName)
 
-proc toggleHighSteelComfy(containerName, startCmd, stopCmd, label: string) =
+proc toggleHighSteelComfy(actionKind, containerName, startCmd, stopCmd, label: string) =
   ## Toggle one local ComfyUI container on high-steel, blocking start while Hippo Turbo is active.
   if isLocalDockerRunning(containerName):
     echo fmt"{label}: stopping {containerName}"
+    markComfyPending(actionKind, ptStopping)
     launchDetached(stopCmd)
   elif isHighSteelTurboActive():
     echo fmt"{label} blocked: HippoLeap Turbo is active on high-steel; stop Turbo first."
+  elif actionKind == "comfyMonofuelHighSteel" and not isMonofuelGocryptfsUnlocked():
+    echo fmt"{label} blocked: gocryptfs input/output folders are locked."
   else:
     echo fmt"{label}: starting {containerName}"
+    markComfyPending(actionKind, ptStarting)
     launchDetached(startCmd)
 
 proc isRemoteComfyRunning(containerName: string, port: int): bool =
@@ -262,14 +292,28 @@ proc isRemoteComfyRunning(containerName: string, port: int): bool =
     quoteShell(fmt"sudo -n podman inspect -f '{{{{.State.Running}}}}' {containerName} 2>/dev/null || true"))
   code == 0 and outText.strip() == "true"
 
-proc toggleAzemComfy(containerName: string, port: int, startScript, stopScript, label: string) =
-  ## Toggle one ComfyUI container on Azem over non-interactive SSH.
+proc toggleAzemComfy(actionKind, containerName: string, port: int, startScript, stopScript, label: string) =
+  ## Toggle one ComfyUI container on Azem over non-interactive SSH with immediate pending feedback.
+  markComfyPending(actionKind, if comfyCachedRunning(actionKind): ptStopping else: ptStarting)
   if isRemoteComfyRunning(containerName, port):
     echo fmt"{label}: stopping {containerName} on Azem"
+    markComfyPending(actionKind, ptStopping)
     launchDetached(fmt"ssh -o BatchMode=yes -o ConnectTimeout=5 {AzemSshTarget} " & quoteShell(stopScript))
   else:
     echo fmt"{label}: starting {containerName} on Azem"
+    markComfyPending(actionKind, ptStarting)
     launchDetached(fmt"ssh -o BatchMode=yes -o ConnectTimeout=5 {AzemSshTarget} " & quoteShell(startScript))
+
+proc toggleRachaDesktop() =
+  ## Toggle Racha Desktop on high-steel with immediate pending feedback.
+  if isRachaDesktopRunning():
+    echo "Racha Desktop: stopping"
+    markRachaDesktopPending(ptStopping)
+    launchDetached(RachaDesktopCtlPath & " stop")
+  else:
+    echo "Racha Desktop: starting"
+    markRachaDesktopPending(ptStarting)
+    launchDetached(RachaDesktopCtlPath & " start")
 
 proc executeButtonAction*(action: JsonNode) =
   ## Execute an already-resolved button action without consulting the current menu.
@@ -287,19 +331,21 @@ proc executeButtonAction*(action: JsonNode) =
   of "discordAcceptVideo": queueDiscordCall(true)
   of "hippoTurbo": toggleHippoTurbo()
   of "comfyRachaHighSteel":
-    toggleHighSteelComfy(RachaComfyContainer, "/home/monofuel/.local/bin/racha-comfyui-start",
+    toggleHighSteelComfy("comfyRachaHighSteel", RachaComfyContainer,
+      "/home/monofuel/.local/bin/racha-comfyui-start",
       "/home/monofuel/.local/bin/racha-comfyui-stop", "Racha ComfyUI (HS)")
   of "comfyRachaAzem":
-    toggleAzemComfy(RachaComfyContainer, RachaComfyPort, "~/bin/racha-comfyui-start",
-      "~/bin/racha-comfyui-stop", "Racha ComfyUI (Azem)")
+    toggleAzemComfy("comfyRachaAzem", RachaComfyContainer, RachaComfyPort,
+      "~/bin/racha-comfyui-start", "~/bin/racha-comfyui-stop", "Racha ComfyUI (Azem)")
   of "comfyMonofuelHighSteel":
-    toggleHighSteelComfy(MonofuelComfyContainer, "/home/monofuel/.local/bin/comfyui-start",
+    toggleHighSteelComfy("comfyMonofuelHighSteel", MonofuelComfyContainer,
+      "/home/monofuel/.local/bin/comfyui-start",
       "/home/monofuel/.local/bin/comfyui-stop", "Monofuel ComfyUI (HS)")
   of "comfyMonofuelAzem":
-    toggleAzemComfy(MonofuelComfyContainer, MonofuelComfyPort, "~/bin/comfyui-start",
-      "~/bin/comfyui-stop", "Monofuel ComfyUI (Azem)")
+    toggleAzemComfy("comfyMonofuelAzem", MonofuelComfyContainer, MonofuelComfyPort,
+      "~/bin/comfyui-start", "~/bin/comfyui-stop", "Monofuel ComfyUI (Azem)")
   of "rachaDesktop":
-    launchDetached("/home/monofuel/.local/bin/racha-desktop-ctl toggle")
+    toggleRachaDesktop()
   of "mixerOverlay":
     if mixerOverlayStatus(){"visible"}.getBool(): activateMixerOverlay()
   of "obs": discard queueObsOperation(action["operation"].getStr())

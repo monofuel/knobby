@@ -10,6 +10,11 @@
   12 buttons (notes 1-12) and 4 faders (CC 16-19).
 - Faders drive PipeWire volumes through pactl; buttons launch apps. Shared
   bindings are consts in src/knobby/bindings.nim; actions.nim dispatches them.
+- Toggle buttons must either flip state immediately on press or enter a clear
+  pending visual state (yellow/amber `running` face) immediately when pressed,
+  for both starting and stopping. Never leave an `OFF` or `ON` button looking
+  unchanged while an asynchronous toggle runs, and reconcile pending state back
+  to the observed state once the target is reached or the pending window expires.
 
 ## Layout
 

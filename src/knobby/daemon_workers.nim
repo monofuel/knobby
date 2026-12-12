@@ -218,17 +218,11 @@ proc runHippoTurbo() {.thread.} =
 
 const
   ComfyPollMs = 1500
-  MonofuelComfyRoot = "/mnt/steel-chest/Monolab/Home/monofuel/Documents/AI/comfyui"
 
 proc isLocalComfyHttpReady(port: int): bool =
+  ## Probe local ComfyUI HTTP readiness on the given loopback port.
   let (_, code) = runShellCommand("curl -sf --max-time 1 http://127.0.0.1:" & $port & "/system_stats >/dev/null 2>&1")
   code == 0
-
-proc isMonofuelGocryptfsUnlocked(): bool =
-  let (_, inCode) = runShellCommand("findmnt -rn -M " & MonofuelComfyRoot & "/input -t fuse.gocryptfs >/dev/null 2>&1")
-  if inCode != 0: return false
-  let (_, outCode) = runShellCommand("findmnt -rn -M " & MonofuelComfyRoot & "/output -t fuse.gocryptfs >/dev/null 2>&1")
-  outCode == 0
 
 proc probeAzemComfyHttp(port: int): ComfyInstanceObservation =
   ## Probe Azem ComfyUI over HTTP without SSH: 0=ready, 7=refused(off), 28=timeout(unreachable).
@@ -242,21 +236,6 @@ proc probeAzemComfyHttp(port: int): ComfyInstanceObservation =
     result = ComfyInstanceObservation(observed: true, error: "Azem unreachable")
   else:
     result = ComfyInstanceObservation(observed: true, running: false, ready: false)
-
-proc isRachaDesktopRunning(): bool =
-  ## Check whether Racha Desktop is alive via its XDG runtime PID file and /proc cmdline.
-  let runtimeDir = getEnv("XDG_RUNTIME_DIR", "/tmp")
-  let pidPath = runtimeDir / "racha_desktop.pid"
-  if not fileExists(pidPath):
-    return false
-  try:
-    let pid = readFile(pidPath).strip()
-    if pid.len == 0:
-      return false
-    let cmdPath = "/proc" / pid / "cmdline"
-    fileExists(cmdPath) and "racha_desktop" in readFile(cmdPath)
-  except CatchableError:
-    false
 
 proc runComfy() {.thread.} =
   ## Observe Racha (:8188) and Monofuel (:8189) ComfyUI instances plus Racha Desktop liveness.
