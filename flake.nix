@@ -10,7 +10,7 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       obsAudioPlugin = pkgs.obs-studio-plugins.obs-pipewire-audio-capture;
-      runtimeTools = with pkgs; [ alsa-utils pulseaudio pipewire wmctrl curl systemd procps ffmpeg-headless ];
+      runtimeTools = with pkgs; [ alsa-utils pulseaudio pipewire wmctrl curl systemd procps ffmpeg-headless util-linux openssh ];
       graphics = with pkgs; [ xorg.libX11 xorg.libXres xorg.libXcursor xorg.libXrandr xorg.libXi
         xorg.libXinerama xorg.libXext libGL dbus mesa ];
       pins = builtins.filter (line: line != "")
@@ -92,6 +92,7 @@
           cp -r assets/workflow "$out/share/knobby/workflow-icons"
           cp -r assets/spotify "$out/share/knobby/spotify-icons"
           cp -r assets/games "$out/share/knobby/games-icons"
+          cp -r assets/monolab "$out/share/knobby/monolab-icons"
           ln -s ${obsAudioPlugin} "$out/share/knobby/obs-audio-plugin"
           makeWrapper "$out/libexec/knobby" "$out/bin/knobby" \
             --prefix PATH : "${pkgs.lib.makeBinPath runtimeTools}"

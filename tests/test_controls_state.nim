@@ -105,6 +105,40 @@ suite "control visual selection":
       HippoTurboObservation(observed: true, serviceActive: true, ready: true, draining: true, observedMs: 1000))
     check controlVisualState("hippoTurbo", drainingState) == "running"
     check "draining" in controlStatusDescription("hippoTurbo", drainingState)
+    let blockedTurbo = controlStatusJson(MicObservation(), DiscordObservation(), 1000,
+      HippoTurboObservation(observed: true, blockedByComfy: true, observedMs: 1000))
+    check controlVisualState("hippoTurbo", blockedTurbo) == "unavailable"
+    check "ComfyUI" in controlStatusDescription("hippoTurbo", blockedTurbo)
+
+  test "ComfyUI Monolab controls distinguish off, starting, ready, blocked, locked, and unreachable":
+    for kind in ["comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem"]:
+      check kind.isControlAction()
+      check controlVisualState(kind, unavailableControlStatus()) == "unavailable"
+    let comfy = ComfyObservation(
+      rachaHighSteel: ComfyInstanceObservation(observed: true, running: true, ready: true, observedMs: 1000),
+      rachaAzem: ComfyInstanceObservation(observed: true, running: true, ready: false, observedMs: 1000),
+      monofuelHighSteel: ComfyInstanceObservation(observed: true, blockedByTurbo: true, observedMs: 1000),
+      monofuelAzem: ComfyInstanceObservation(observed: true, locked: true, observedMs: 1000))
+    let status = controlStatusJson(MicObservation(), DiscordObservation(), 1000,
+      HippoTurboObservation(observed: true, observedMs: 1000), comfy)
+    check controlVisualState("comfyRachaHighSteel", status) == "ready"
+    check "ON" in controlStatusDescription("comfyRachaHighSteel", status)
+    check controlVisualState("comfyRachaAzem", status) == "running"
+    check "starting" in controlStatusDescription("comfyRachaAzem", status)
+    check controlVisualState("comfyMonofuelHighSteel", status) == "unavailable"
+    check "Turbo" in controlStatusDescription("comfyMonofuelHighSteel", status)
+    check controlVisualState("comfyMonofuelAzem", status) == "unavailable"
+    check "gocryptfs" in controlStatusDescription("comfyMonofuelAzem", status)
+    let allOff = controlStatusJson(MicObservation(), DiscordObservation(), 1000,
+      HippoTurboObservation(observed: true, observedMs: 1000),
+      ComfyObservation(
+        rachaHighSteel: ComfyInstanceObservation(observed: true, observedMs: 1000),
+        rachaAzem: ComfyInstanceObservation(observed: true, observedMs: 1000),
+        monofuelHighSteel: ComfyInstanceObservation(observed: true, observedMs: 1000),
+        monofuelAzem: ComfyInstanceObservation(observed: true, observedMs: 1000)))
+    for kind in ["comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem"]:
+      check controlVisualState(kind, allOff) == ""
+      check "OFF" in controlStatusDescription(kind, allOff)
 
   test "descriptions explain the observed state":
     check controlStatusDescription("discord", ready(true, true)).startsWith("Discord deafened")

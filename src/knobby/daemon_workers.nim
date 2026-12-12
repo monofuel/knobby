@@ -27,7 +27,7 @@ const
 var
   actionLock: Lock
   pending: PendingActions
-  actionThread, faderThread, deckThread, audioThread, turboThread, stateThread: Thread[void]
+  actionThread, faderThread, deckThread, audioThread, turboThread, comfyThread, stateThread: Thread[void]
   persistenceThread: Thread[FaderPositions]
   persistenceStopping: Atomic[bool]
 
@@ -207,10 +207,71 @@ proc runHippoTurbo() {.thread.} =
                 isDraining = true
             except CatchableError:
               discard
-        publishHippoTurboObservation(isActive, isActivating, isReady, isDraining)
+        let blockedByComfy = not (isActive or isActivating or isDraining) and isHighSteelComfyRunning()
+        publishHippoTurboObservation(isActive, isActivating, isReady, isDraining,
+          blockedByComfy = blockedByComfy)
     except CatchableError as error:
       publishHippoTurboObservation(false, false, false, false, error.msg)
     for _ in 0..<RetryMs div WorkerPollMs:
+      if shouldStop(): break
+      sleep(WorkerPollMs)
+
+const
+  ComfyPollMs = 1500
+  MonofuelComfyRoot = "/mnt/steel-chest/Monolab/Home/monofuel/Documents/AI/comfyui"
+
+proc isLocalComfyHttpReady(port: int): bool =
+  let (_, code) = runShellCommand("curl -sf --max-time 1 http://127.0.0.1:" & $port & "/system_stats >/dev/null 2>&1")
+  code == 0
+
+proc isMonofuelGocryptfsUnlocked(): bool =
+  let (_, inCode) = runShellCommand("findmnt -rn -M " & MonofuelComfyRoot & "/input -t fuse.gocryptfs >/dev/null 2>&1")
+  if inCode != 0: return false
+  let (_, outCode) = runShellCommand("findmnt -rn -M " & MonofuelComfyRoot & "/output -t fuse.gocryptfs >/dev/null 2>&1")
+  outCode == 0
+
+proc probeAzemComfyHttp(port: int): ComfyInstanceObservation =
+  ## Probe Azem ComfyUI over HTTP without SSH: 0=ready, 7=refused(off), 28=timeout(unreachable).
+  let (_, code) = runShellCommand(
+    "curl -sf --max-time 1 http://" & AzemComfyHost & ":" & $port & "/system_stats >/dev/null 2>&1")
+  if code == 0:
+    result = ComfyInstanceObservation(observed: true, running: true, ready: true)
+  elif code == 7:
+    result = ComfyInstanceObservation(observed: true, running: false, ready: false)
+  elif code == 28:
+    result = ComfyInstanceObservation(observed: true, error: "Azem unreachable")
+  else:
+    result = ComfyInstanceObservation(observed: true, running: false, ready: false)
+
+proc runComfy() {.thread.} =
+  ## Observe Racha (:8188) and Monofuel (:8189) ComfyUI instances on high-steel and Azem.
+  while not shouldStop():
+    try:
+      let turboActive = isHighSteelTurboActive()
+      let rachaHsRunning = isLocalDockerRunning(RachaComfyContainer)
+      let monoHsRunning = isLocalDockerRunning(MonofuelComfyContainer)
+      let monoUnlocked = isMonofuelGocryptfsUnlocked()
+      let obs = ComfyObservation(
+        rachaHighSteel: ComfyInstanceObservation(
+          observed: true,
+          running: rachaHsRunning,
+          ready: rachaHsRunning and isLocalComfyHttpReady(RachaComfyPort),
+          blockedByTurbo: not rachaHsRunning and turboActive),
+        rachaAzem: probeAzemComfyHttp(RachaComfyPort),
+        monofuelHighSteel: ComfyInstanceObservation(
+          observed: true,
+          running: monoHsRunning,
+          ready: monoHsRunning and isLocalComfyHttpReady(MonofuelComfyPort),
+          blockedByTurbo: not monoHsRunning and turboActive,
+          locked: not monoHsRunning and not monoUnlocked),
+        monofuelAzem: probeAzemComfyHttp(MonofuelComfyPort))
+      publishComfyObservation(obs)
+    except CatchableError as error:
+      let failed = ComfyInstanceObservation(observed: true, error: error.msg)
+      publishComfyObservation(ComfyObservation(
+        rachaHighSteel: failed, rachaAzem: failed,
+        monofuelHighSteel: failed, monofuelAzem: failed))
+    for _ in 0..<ComfyPollMs div WorkerPollMs:
       if shouldStop(): break
       sleep(WorkerPollMs)
 
@@ -326,6 +387,7 @@ proc startDeviceWorkers*() =
   createThread(deckThread, runDeck)
   createThread(audioThread, runAudio)
   createThread(turboThread, runHippoTurbo)
+  createThread(comfyThread, runComfy)
   createThread(stateThread, runStateServer)
   createThread(persistenceThread, runPersistence, saved)
 
@@ -338,6 +400,7 @@ proc stopDeviceWorkers*() =
   joinThread(deckThread)
   joinThread(audioThread)
   joinThread(turboThread)
+  joinThread(comfyThread)
   joinThread(stateThread)
   joinThread(persistenceThread)
   stopObsWorker()

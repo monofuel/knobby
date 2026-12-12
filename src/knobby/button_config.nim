@@ -13,7 +13,11 @@ type
     ObsAction = "obs", DiscordDeafenAction = "discordDeafen",
     OpenDiscordAction = "openDiscord", MixerOverlayAction = "mixerOverlay",
     DiscordAcceptVoiceAction = "discordAcceptVoice", DiscordAcceptVideoAction = "discordAcceptVideo",
-    DeckMenuAction = "deckMenu", HippoTurboAction = "hippoTurbo"
+    DeckMenuAction = "deckMenu", HippoTurboAction = "hippoTurbo",
+    ComfyRachaHighSteelAction = "comfyRachaHighSteel",
+    ComfyRachaAzemAction = "comfyRachaAzem",
+    ComfyMonofuelHighSteelAction = "comfyMonofuelHighSteel",
+    ComfyMonofuelAzemAction = "comfyMonofuelAzem"
   ButtonTarget* = enum
     TargetMixer = "mixer", TargetDeck = "deck", TargetBoth = "both"
   ButtonDevice* = enum
@@ -67,7 +71,9 @@ const
   ActionFields = ["command", "menu", "target", "operation"]
   NamedActionKinds* = {GrokAction, ClaudeAction, FfxivAction, MicrophonesAction, DiscordAction,
     DiscordDeafenAction, OpenDiscordAction, MixerOverlayAction,
-    DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction}
+    DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction,
+    ComfyRachaHighSteelAction, ComfyRachaAzemAction,
+    ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction}
   Sha256Initial = [0x6a09e667'u32, 0xbb67ae85'u32, 0x3c6ef372'u32, 0xa54ff53a'u32,
     0x510e527f'u32, 0x9b05688c'u32, 0x1f83d9ab'u32, 0x5be0cd19'u32]
   Sha256Rounds = [
@@ -493,6 +499,10 @@ proc namedActionDescription*(kind: ConfigActionKind): string =
   of DiscordAcceptVideoAction: "Answer an incoming Discord call with video."
   of MixerOverlayAction: "Show the mixer overlay."
   of HippoTurboAction: "Toggle High Steel HippoLeap Turbo inference on or off."
+  of ComfyRachaHighSteelAction: "Toggle Racha automation ComfyUI (:8188) on High Steel."
+  of ComfyRachaAzemAction: "Toggle Racha automation ComfyUI (:8188) on Azem."
+  of ComfyMonofuelHighSteelAction: "Toggle personal Monofuel ComfyUI (:8189) on High Steel."
+  of ComfyMonofuelAzemAction: "Toggle personal Monofuel ComfyUI (:8189) on Azem."
   else: ""
 
 proc isQueuedAction*(kind: ConfigActionKind): bool =

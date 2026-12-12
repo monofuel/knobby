@@ -21,14 +21,28 @@ type
   HippoTurboObservation* = object
     ## The HippoLeap worker's newest view of high-steel's local turbo inference service.
     observed*: bool
-    serviceActive*, serviceActivating*, ready*, draining*: bool
+    serviceActive*, serviceActivating*, ready*, draining*, blockedByComfy*: bool
     error*: string
     observedMs*: int64
     updatedMs*: int64
+  ComfyInstanceObservation* = object
+    ## Observed state of one ComfyUI instance on high-steel or Azem.
+    observed*: bool
+    running*, ready*, blockedByTurbo*, locked*: bool
+    error*: string
+    observedMs*: int64
+    updatedMs*: int64
+  ComfyObservation* = object
+    ## Combined status of the four Monolab ComfyUI instances.
+    rachaHighSteel*: ComfyInstanceObservation
+    rachaAzem*: ComfyInstanceObservation
+    monofuelHighSteel*: ComfyInstanceObservation
+    monofuelAzem*: ComfyInstanceObservation
 
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
-    "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo"]
+    "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo",
+    "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem"]
   ControlStaleMs* = 4000
   LiveState* = "live"
   MutedMicState* = "muted"
@@ -49,6 +63,7 @@ var
   micShared {.guard: controlsLock.}: MicObservation
   discordShared {.guard: controlsLock.}: DiscordObservation
   hippoTurboShared {.guard: controlsLock.}: HippoTurboObservation
+  comfyShared {.guard: controlsLock.}: ComfyObservation
 
 initLock(controlsLock)
 
@@ -88,7 +103,7 @@ proc publishDiscordObservation*(observation: DiscordObservation) {.gcsafe.} =
     withLock controlsLock: deepCopy(discordShared, copy)
 
 proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, draining: bool,
-    error = "") {.gcsafe.} =
+    error = "", blockedByComfy = false) {.gcsafe.} =
   ## Replace the shared HippoLeap Turbo observation with the newest service and health check.
   let observation = HippoTurboObservation(
     observed: true,
@@ -96,11 +111,26 @@ proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, drai
     serviceActivating: serviceActivating,
     ready: ready,
     draining: draining,
+    blockedByComfy: blockedByComfy,
     error: error,
     observedMs: controlClockMs(),
     updatedMs: wallMs())
   {.cast(gcsafe).}:
     withLock controlsLock: deepCopy(hippoTurboShared, observation)
+
+proc publishComfyObservation*(observation: ComfyObservation) {.gcsafe.} =
+  ## Replace the shared Monolab ComfyUI observation with the newest worker poll.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  var stamped = observation
+  for entry in [addr stamped.rachaHighSteel, addr stamped.rachaAzem,
+      addr stamped.monofuelHighSteel, addr stamped.monofuelAzem]:
+    entry[].observed = true
+    if entry[].observedMs == 0: entry[].observedMs = nowMono
+    if entry[].updatedMs == 0: entry[].updatedMs = nowWall
+  {.cast(gcsafe).}:
+    withLock controlsLock: deepCopy(comfyShared, stamped)
 
 proc isFreshControl(observedMs, nowMs: int64): bool =
   ## Accept an observation made within the staleness window of the reader's clock.
@@ -167,34 +197,74 @@ proc hippoTurboStatus*(turbo: HippoTurboObservation, nowMs: int64): JsonNode =
   elif turbo.serviceActive or turbo.serviceActivating or turbo.draining:
     state = "running"
     error = ""
+  elif turbo.blockedByComfy:
+    state = UnavailableControlState
+    error = "Blocked while ComfyUI is running on high-steel"
   else:
     state = "off"
     error = ""
   result = %*{"state": state, "active": turbo.serviceActive, "ready": turbo.ready,
-    "draining": turbo.draining, "error": error, "updatedMs": turbo.updatedMs}
+    "draining": turbo.draining, "blockedByComfy": turbo.blockedByComfy,
+    "error": error, "updatedMs": turbo.updatedMs}
+
+proc comfyInstanceStatus*(inst: ComfyInstanceObservation, nowMs: int64): JsonNode =
+  ## Describe one ComfyUI instance as ready, running (starting), off, or unavailable.
+  var
+    state = UnavailableControlState
+    error = inst.error
+  if not inst.observed:
+    error = "Waiting for ComfyUI status"
+  elif inst.error.len > 0:
+    state = UnavailableControlState
+  elif not isFreshControl(inst.observedMs, nowMs):
+    error = "ComfyUI status is stale"
+  elif inst.ready:
+    state = ReadyState
+    error = ""
+  elif inst.running:
+    state = "running"
+    error = ""
+  elif inst.blockedByTurbo:
+    state = UnavailableControlState
+    error = "Blocked while HippoLeap Turbo is active on high-steel"
+  elif inst.locked:
+    state = UnavailableControlState
+    error = "Encrypted gocryptfs input/output folders are locked"
+  else:
+    state = "off"
+    error = ""
+  result = %*{"state": state, "running": inst.running, "ready": inst.ready,
+    "blockedByTurbo": inst.blockedByTurbo, "locked": inst.locked,
+    "error": error, "updatedMs": inst.updatedMs}
 
 proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs: int64,
-    turbo = HippoTurboObservation()): JsonNode =
+    turbo = HippoTurboObservation(), comfy = ComfyObservation()): JsonNode =
   ## Combine control observations into the shared status contract.
   %*{"systemMic": systemMicStatus(mic, nowMs), "discord": discordStatus(discord, nowMs),
-    "hippoTurbo": hippoTurboStatus(turbo, nowMs)}
+    "hippoTurbo": hippoTurboStatus(turbo, nowMs),
+    "comfyRachaHighSteel": comfyInstanceStatus(comfy.rachaHighSteel, nowMs),
+    "comfyRachaAzem": comfyInstanceStatus(comfy.rachaAzem, nowMs),
+    "comfyMonofuelHighSteel": comfyInstanceStatus(comfy.monofuelHighSteel, nowMs),
+    "comfyMonofuelAzem": comfyInstanceStatus(comfy.monofuelAzem, nowMs)}
 
 proc unavailableControlStatus*(): JsonNode =
   ## Return the status reported before any control has been observed.
   controlStatusJson(MicObservation(), DiscordObservation(), 0)
 
 proc readControlStatus*(): JsonNode {.gcsafe.} =
-  ## Return an owned copy of the microphone, Discord, and HippoLeap Turbo control status.
+  ## Return an owned copy of the microphone, Discord, HippoLeap Turbo, and ComfyUI control status.
   var
     mic: MicObservation
     discord: DiscordObservation
     turbo: HippoTurboObservation
+    comfy: ComfyObservation
   {.cast(gcsafe).}:
     withLock controlsLock:
       deepCopy(mic, micShared)
       deepCopy(discord, discordShared)
       deepCopy(turbo, hippoTurboShared)
-  result = controlStatusJson(mic, discord, controlClockMs(), turbo)
+      deepCopy(comfy, comfyShared)
+  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy)
   result["calls"] = readDiscordCallStatus()
 
 proc readIndicators*(): JsonNode {.gcsafe.} =
@@ -248,6 +318,12 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     of "running": result = RunningVisual
     of "off": result = BaseVisual
     else: result = UnavailableVisual
+  of "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem":
+    case controls{action}{"state"}.getStr()
+    of ReadyState: result = ReadyVisual
+    of "running": result = RunningVisual
+    of "off": result = BaseVisual
+    else: result = UnavailableVisual
   else:
     discard
 
@@ -289,7 +365,24 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
       result = if turbo.flag("draining"): "High Steel HippoLeap draining active requests"
                else: "High Steel HippoLeap loading onto 7900 XTX"
     of "off": result = "High Steel HippoLeap Turbo OFF (gaming mode); press to start"
-    else: result = "High Steel HippoLeap status unavailable: " & turbo{"error"}.getStr("Waiting for service status")
+    else:
+      if turbo.flag("blockedByComfy"):
+        result = "High Steel HippoLeap Turbo blocked: ComfyUI is running on high-steel"
+      else:
+        result = "High Steel HippoLeap status unavailable: " & turbo{"error"}.getStr("Waiting for service status")
+  of "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem":
+    let
+      inst = controls{action}
+      label = case action
+        of "comfyRachaHighSteel": "Racha ComfyUI on High Steel (:8188)"
+        of "comfyRachaAzem": "Racha ComfyUI on Azem (:8188)"
+        of "comfyMonofuelHighSteel": "Monofuel ComfyUI on High Steel (:8189)"
+        else: "Monofuel ComfyUI on Azem (:8189)"
+    case inst{"state"}.getStr()
+    of ReadyState: result = label & " ON; press to stop"
+    of "running": result = label & " starting"
+    of "off": result = label & " OFF; press to start"
+    else: result = label & " unavailable: " & inst{"error"}.getStr("Waiting for status")
   else:
     result = ""
 

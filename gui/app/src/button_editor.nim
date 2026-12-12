@@ -1079,6 +1079,8 @@ proc drawDetails(sk: Silky, window: Window, editor: ButtonEditor, x, height: flo
         let allowed =
           if action == BackAction: model.menu != model.draft.rootMenu()
           elif action == DeckMenuAction: model.device == DeckDevice and model.key in MenuKeys
+          elif action in {ComfyRachaHighSteelAction, ComfyRachaAzemAction,
+              ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction}: kind == action
           else: true
         if allowed: actions.add(action)
       for index, action in actions:

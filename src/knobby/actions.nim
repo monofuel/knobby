@@ -203,6 +203,27 @@ proc openDiscord() =
 const
   HippoLeapServiceName* = "hippo-leap.service"
   HippoLeapDrainUrl* = "http://127.0.0.1:1235/admin/drain"
+  RachaComfyContainer* = "racha-comfyui"
+  MonofuelComfyContainer* = "code_amd-comfyui-1"
+  AzemSshTarget* = "monofuel@10.11.2.22"
+  AzemComfyHost* = "10.11.2.22"
+  RachaComfyPort* = 8188
+  MonofuelComfyPort* = 8189
+
+proc isLocalDockerRunning*(containerName: string): bool =
+  ## Report whether a local Docker container on high-steel is currently running.
+  let (outText, code) = runShellCommand(
+    "docker container inspect -f '{{.State.Running}}' " & quoteShell(containerName) & " 2>/dev/null")
+  code == 0 and outText.strip() == "true"
+
+proc isHighSteelComfyRunning*(): bool =
+  ## Report whether either Racha or personal Monofuel ComfyUI is running on high-steel.
+  isLocalDockerRunning(RachaComfyContainer) or isLocalDockerRunning(MonofuelComfyContainer)
+
+proc isHighSteelTurboActive*(): bool =
+  ## Report whether high-steel's HippoLeap Turbo service is active, starting, or draining.
+  let (stateOut, _) = runShellCommand("systemctl --user show -p ActiveState --value " & HippoLeapServiceName)
+  stateOut.strip() in ["active", "activating", "reloading", "deactivating"]
 
 proc toggleHippoTurbo() =
   ## Toggle the high-steel HippoLeap Turbo systemd user service with graceful drain on stop.
@@ -213,9 +234,42 @@ proc toggleHippoTurbo() =
     launchDetached(
       "curl -sf --max-time 2 -X POST " & HippoLeapDrainUrl &
       " >/dev/null 2>&1 || true; systemctl --user stop " & HippoLeapServiceName)
+  elif isHighSteelComfyRunning():
+    echo "Hippo Turbo blocked: ComfyUI is running on high-steel; stop ComfyUI first."
   else:
     echo fmt"Hippo Turbo ({activeState}): starting {HippoLeapServiceName}"
     launchDetached("systemctl --user start " & HippoLeapServiceName)
+
+proc toggleHighSteelComfy(containerName, startCmd, stopCmd, label: string) =
+  ## Toggle one local ComfyUI container on high-steel, blocking start while Hippo Turbo is active.
+  if isLocalDockerRunning(containerName):
+    echo fmt"{label}: stopping {containerName}"
+    launchDetached(stopCmd)
+  elif isHighSteelTurboActive():
+    echo fmt"{label} blocked: HippoLeap Turbo is active on high-steel; stop Turbo first."
+  else:
+    echo fmt"{label}: starting {containerName}"
+    launchDetached(startCmd)
+
+proc isRemoteComfyRunning(containerName: string, port: int): bool =
+  ## Check Azem ComfyUI liveness via fast HTTP probe first, falling back to podman inspect.
+  let (_, httpCode) = runShellCommand(
+    fmt"curl -sf --max-time 1 http://{AzemComfyHost}:{port}/system_stats >/dev/null 2>&1")
+  if httpCode == 0:
+    return true
+  let (outText, code) = runShellCommand(
+    fmt"ssh -o BatchMode=yes -o ConnectTimeout=3 {AzemSshTarget} " &
+    quoteShell(fmt"sudo -n podman inspect -f '{{{{.State.Running}}}}' {containerName} 2>/dev/null || true"))
+  code == 0 and outText.strip() == "true"
+
+proc toggleAzemComfy(containerName: string, port: int, startScript, stopScript, label: string) =
+  ## Toggle one ComfyUI container on Azem over non-interactive SSH.
+  if isRemoteComfyRunning(containerName, port):
+    echo fmt"{label}: stopping {containerName} on Azem"
+    launchDetached(fmt"ssh -o BatchMode=yes -o ConnectTimeout=5 {AzemSshTarget} " & quoteShell(stopScript))
+  else:
+    echo fmt"{label}: starting {containerName} on Azem"
+    launchDetached(fmt"ssh -o BatchMode=yes -o ConnectTimeout=5 {AzemSshTarget} " & quoteShell(startScript))
 
 proc executeButtonAction*(action: JsonNode) =
   ## Execute an already-resolved button action without consulting the current menu.
@@ -232,6 +286,18 @@ proc executeButtonAction*(action: JsonNode) =
   of "discordAcceptVoice": queueDiscordCall(false)
   of "discordAcceptVideo": queueDiscordCall(true)
   of "hippoTurbo": toggleHippoTurbo()
+  of "comfyRachaHighSteel":
+    toggleHighSteelComfy(RachaComfyContainer, "/home/monofuel/.local/bin/racha-comfyui-start",
+      "/home/monofuel/.local/bin/racha-comfyui-stop", "Racha ComfyUI (HS)")
+  of "comfyRachaAzem":
+    toggleAzemComfy(RachaComfyContainer, RachaComfyPort, "~/bin/racha-comfyui-start",
+      "~/bin/racha-comfyui-stop", "Racha ComfyUI (Azem)")
+  of "comfyMonofuelHighSteel":
+    toggleHighSteelComfy(MonofuelComfyContainer, "/home/monofuel/.local/bin/comfyui-start",
+      "/home/monofuel/.local/bin/comfyui-stop", "Monofuel ComfyUI (HS)")
+  of "comfyMonofuelAzem":
+    toggleAzemComfy(MonofuelComfyContainer, MonofuelComfyPort, "~/bin/comfyui-start",
+      "~/bin/comfyui-stop", "Monofuel ComfyUI (Azem)")
   of "mixerOverlay":
     if mixerOverlayStatus(){"visible"}.getBool(): activateMixerOverlay()
   of "obs": discard queueObsOperation(action["operation"].getStr())

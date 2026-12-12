@@ -519,7 +519,9 @@ proc buttonDescription(button: ConfiguredButton, buttons: ButtonSet): string =
         description = binding.description
     description
   of DiscordDeafenAction, OpenDiscordAction, MixerOverlayAction,
-      DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction:
+      DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction,
+      ComfyRachaHighSteelAction, ComfyRachaAzemAction,
+      ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction:
     namedActionDescription(button.action.kind)
 
 proc activeMixerCatalog*(): JsonNode =
