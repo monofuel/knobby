@@ -276,6 +276,7 @@ proc serveState*(server: LocalServer) =
     lastSent = 0'i64
   while not shouldStop():
     publishRachaDesktopObservation(running = isRachaDesktopRunning())
+    publishRachaGardenObservation(running = isRachaGardenRunning())
     let snapshot = readKnobbyState()
     let message = %*{"version": ProtocolVersion, "type": "state", "state": encodeState(snapshot)}
     for request in server.pollRequests():

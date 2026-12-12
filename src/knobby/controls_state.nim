@@ -56,15 +56,26 @@ type
     observedMs*: int64
     updatedMs*: int64
 
+  RachaGardenObservation* = object
+    ## Live process observation for the 3-monitor Japanese garden wallpaper on high-steel.
+    observed*: bool
+    running*: bool
+    pending*: PendingTransition
+    pendingUntilMs*: int64
+    error*: string
+    observedMs*: int64
+    updatedMs*: int64
+
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
     "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo",
     "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem",
-    "rachaDesktop"]
+    "rachaDesktop", "rachaGarden"]
   ControlStaleMs* = 4000
   ComfyPendingWindowMs* = 60_000'i64
   HippoTurboPendingWindowMs* = 60_000'i64
   RachaDesktopPendingWindowMs* = 20_000'i64
+  RachaGardenPendingWindowMs* = 20_000'i64
   LiveState* = "live"
   MutedMicState* = "muted"
   MixedState* = "mixed"
@@ -86,6 +97,7 @@ var
   hippoTurboShared {.guard: controlsLock.}: HippoTurboObservation
   comfyShared {.guard: controlsLock.}: ComfyObservation
   rachaDesktopShared {.guard: controlsLock.}: RachaDesktopObservation
+  rachaGardenShared {.guard: controlsLock.}: RachaGardenObservation
 
 initLock(controlsLock)
 
@@ -200,6 +212,21 @@ proc markRachaDesktopPending*(pending: PendingTransition,
       rachaDesktopShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
       rachaDesktopShared.updatedMs = nowWall
 
+proc markRachaGardenPending*(pending: PendingTransition,
+    windowMs = RachaGardenPendingWindowMs) {.gcsafe.} =
+  ## Mark the Racha Japanese garden wallpaper as immediately pending a start or stop transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      if not rachaGardenShared.observed:
+        rachaGardenShared.observed = true
+        rachaGardenShared.observedMs = nowMono
+      rachaGardenShared.pending = pending
+      rachaGardenShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
+      rachaGardenShared.updatedMs = nowWall
+
 proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, draining: bool,
     error = "", blockedByComfy = false) {.gcsafe.} =
   ## Replace the shared HippoLeap Turbo observation while reconciling any pending transition.
@@ -290,6 +317,31 @@ proc publishRachaDesktopObservation*(running: bool, error = "") {.gcsafe.} =
       obs.pending = reconciled.pending
       obs.pendingUntilMs = reconciled.untilMs
       deepCopy(rachaDesktopShared, obs)
+
+proc publishRachaGardenObservation*(running: bool, error = "") {.gcsafe.} =
+  ## Replace the shared Racha Garden observation while reconciling any pending transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  var obs = RachaGardenObservation(
+    observed: true,
+    running: running,
+    error: error,
+    observedMs: nowMono,
+    updatedMs: nowWall
+  )
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      let targetReached =
+        case rachaGardenShared.pending
+        of ptNone: true
+        of ptStarting: running or error.len > 0
+        of ptStopping: (not running) or error.len > 0
+      let reconciled = reconcilePending(
+        rachaGardenShared.pending, rachaGardenShared.pendingUntilMs, nowMono, targetReached)
+      obs.pending = reconciled.pending
+      obs.pendingUntilMs = reconciled.untilMs
+      deepCopy(rachaGardenShared, obs)
 
 proc isFreshControl(observedMs, nowMs: int64): bool =
   ## Accept an observation made within the staleness window of the reader's clock.
@@ -434,9 +486,35 @@ proc rachaDesktopStatus*(rd: RachaDesktopObservation, nowMs: int64): JsonNode =
   result = %*{"state": state, "running": rd.running, "stopping": stopping,
     "error": error, "updatedMs": rd.updatedMs}
 
+proc rachaGardenStatus*(rg: RachaGardenObservation, nowMs: int64): JsonNode =
+  ## Describe the 3-monitor Japanese garden wallpaper as ready (on), running (starting/stopping), off, or unavailable.
+  var
+    state = UnavailableControlState
+    error = rg.error
+    stopping = false
+  if not rg.observed:
+    error = "Waiting for Racha Garden status"
+  elif nowMs - rg.observedMs > ControlStaleMs * 3:
+    error = "Racha Garden status is stale"
+  elif rg.error.len > 0:
+    discard
+  elif rg.pending != ptNone and nowMs < rg.pendingUntilMs:
+    state = "running"
+    stopping = rg.pending == ptStopping
+    error = ""
+  elif rg.running:
+    state = ReadyState
+    error = ""
+  else:
+    state = "off"
+    error = ""
+  result = %*{"state": state, "running": rg.running, "stopping": stopping,
+    "error": error, "updatedMs": rg.updatedMs}
+
 proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs: int64,
     turbo = HippoTurboObservation(), comfy = ComfyObservation(),
-    rachaDesktop = RachaDesktopObservation()): JsonNode =
+    rachaDesktop = RachaDesktopObservation(),
+    rachaGarden = RachaGardenObservation()): JsonNode =
   ## Combine control observations into the shared status contract.
   %*{"systemMic": systemMicStatus(mic, nowMs), "discord": discordStatus(discord, nowMs),
     "hippoTurbo": hippoTurboStatus(turbo, nowMs),
@@ -444,20 +522,22 @@ proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs:
     "comfyRachaAzem": comfyInstanceStatus(comfy.rachaAzem, nowMs),
     "comfyMonofuelHighSteel": comfyInstanceStatus(comfy.monofuelHighSteel, nowMs),
     "comfyMonofuelAzem": comfyInstanceStatus(comfy.monofuelAzem, nowMs),
-    "rachaDesktop": rachaDesktopStatus(rachaDesktop, nowMs)}
+    "rachaDesktop": rachaDesktopStatus(rachaDesktop, nowMs),
+    "rachaGarden": rachaGardenStatus(rachaGarden, nowMs)}
 
 proc unavailableControlStatus*(): JsonNode =
   ## Return the status reported before any control has been observed.
   controlStatusJson(MicObservation(), DiscordObservation(), 0)
 
 proc readControlStatus*(): JsonNode {.gcsafe.} =
-  ## Return an owned copy of the microphone, Discord, HippoLeap Turbo, ComfyUI, and Racha Desktop status.
+  ## Return an owned copy of the microphone, Discord, HippoLeap Turbo, ComfyUI, Racha Desktop, and Garden status.
   var
     mic: MicObservation
     discord: DiscordObservation
     turbo: HippoTurboObservation
     comfy: ComfyObservation
     rachaDesktop: RachaDesktopObservation
+    rachaGarden: RachaGardenObservation
   {.cast(gcsafe).}:
     withLock controlsLock:
       deepCopy(mic, micShared)
@@ -465,7 +545,8 @@ proc readControlStatus*(): JsonNode {.gcsafe.} =
       deepCopy(turbo, hippoTurboShared)
       deepCopy(comfy, comfyShared)
       deepCopy(rachaDesktop, rachaDesktopShared)
-  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy, rachaDesktop)
+      deepCopy(rachaGarden, rachaGardenShared)
+  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy, rachaDesktop, rachaGarden)
   result["calls"] = readDiscordCallStatus()
 
 proc readIndicators*(): JsonNode {.gcsafe.} =
@@ -527,6 +608,12 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     else: result = UnavailableVisual
   of "rachaDesktop":
     case controls{"rachaDesktop"}{"state"}.getStr()
+    of ReadyState: result = ReadyVisual
+    of "running": result = RunningVisual
+    of "off": result = BaseVisual
+    else: result = UnavailableVisual
+  of "rachaGarden":
+    case controls{"rachaGarden"}{"state"}.getStr()
     of ReadyState: result = ReadyVisual
     of "running": result = RunningVisual
     of "off": result = BaseVisual
@@ -599,6 +686,14 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
       result = if rd.flag("stopping"): "Racha Desktop stopping" else: "Racha Desktop starting"
     of "off": result = "Racha Desktop OFF; press to start"
     else: result = "Racha Desktop status unavailable: " & rd{"error"}.getStr("Waiting for status")
+  of "rachaGarden":
+    let rg = controls{"rachaGarden"}
+    case rg{"state"}.getStr()
+    of ReadyState: result = "Racha Garden wallpaper ON; press to stop"
+    of "running":
+      result = if rg.flag("stopping"): "Racha Garden wallpaper stopping" else: "Racha Garden wallpaper starting"
+    of "off": result = "Racha Garden wallpaper OFF; press to start"
+    else: result = "Racha Garden status unavailable: " & rg{"error"}.getStr("Waiting for status")
   else:
     result = ""
 

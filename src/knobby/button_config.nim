@@ -18,7 +18,8 @@ type
     ComfyRachaAzemAction = "comfyRachaAzem",
     ComfyMonofuelHighSteelAction = "comfyMonofuelHighSteel",
     ComfyMonofuelAzemAction = "comfyMonofuelAzem",
-    RachaDesktopAction = "rachaDesktop"
+    RachaDesktopAction = "rachaDesktop",
+    RachaGardenAction = "rachaGarden"
   ButtonTarget* = enum
     TargetMixer = "mixer", TargetDeck = "deck", TargetBoth = "both"
   ButtonDevice* = enum
@@ -74,7 +75,8 @@ const
     DiscordDeafenAction, OpenDiscordAction, MixerOverlayAction,
     DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction,
     ComfyRachaHighSteelAction, ComfyRachaAzemAction,
-    ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction, RachaDesktopAction}
+    ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction,
+    RachaDesktopAction, RachaGardenAction}
   Sha256Initial = [0x6a09e667'u32, 0xbb67ae85'u32, 0x3c6ef372'u32, 0xa54ff53a'u32,
     0x510e527f'u32, 0x9b05688c'u32, 0x1f83d9ab'u32, 0x5be0cd19'u32]
   Sha256Rounds = [
@@ -505,6 +507,7 @@ proc namedActionDescription*(kind: ConfigActionKind): string =
   of ComfyMonofuelHighSteelAction: "Toggle personal Monofuel ComfyUI (:8189) on High Steel."
   of ComfyMonofuelAzemAction: "Toggle personal Monofuel ComfyUI (:8189) on Azem."
   of RachaDesktopAction: "Toggle Racha Desktop 3D companion on or off."
+  of RachaGardenAction: "Toggle 3-monitor Japanese garden wallpaper on or off."
   else: ""
 
 proc isQueuedAction*(kind: ConfigActionKind): bool =

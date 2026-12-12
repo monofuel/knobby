@@ -226,10 +226,10 @@ proc isMonofuelGocryptfsUnlocked*(): bool =
   let (_, outCode) = runShellCommand("findmnt -rn -M " & MonofuelComfyRoot & "/output -t fuse.gocryptfs >/dev/null 2>&1")
   outCode == 0
 
-proc isRachaDesktopRunning*(): bool =
-  ## Check whether Racha Desktop is alive via its XDG runtime PID file and /proc cmdline.
+proc isRachaPidRunning(pidName: string): bool =
+  ## Check whether a Racha Desktop or Garden process is alive via its XDG runtime PID file.
   let runtimeDir = getEnv("XDG_RUNTIME_DIR", "/tmp")
-  let pidPath = runtimeDir / "racha_desktop.pid"
+  let pidPath = runtimeDir / pidName
   if not fileExists(pidPath):
     return false
   try:
@@ -240,6 +240,14 @@ proc isRachaDesktopRunning*(): bool =
     fileExists(cmdPath) and "racha_desktop" in readFile(cmdPath)
   except CatchableError:
     false
+
+proc isRachaDesktopRunning*(): bool =
+  ## Check whether Racha Desktop Mate is alive via its XDG runtime PID file and /proc cmdline.
+  isRachaPidRunning("racha_desktop.pid")
+
+proc isRachaGardenRunning*(): bool =
+  ## Check whether the 3-monitor Japanese garden wallpaper is alive via its XDG runtime PID file.
+  isRachaPidRunning("racha_garden.pid")
 
 proc isHighSteelComfyRunning*(): bool =
   ## Report whether either Racha or personal Monofuel ComfyUI is running on high-steel.
@@ -305,27 +313,52 @@ proc toggleAzemComfy(actionKind, containerName: string, port: int, startScript, 
     markComfyPending(actionKind, ptStarting)
     launchDetached(fmt"ssh -o BatchMode=yes -o ConnectTimeout=5 {AzemSshTarget} " & quoteShell(startScript))
 
-proc writeRachaDesktopCmd*(payload: string) =
-  ## Atomically write a control command to Racha Desktop's tmpfs command file without spawning a shell.
-  if not isRachaDesktopRunning():
-    return
+proc writeRuntimeCmd(cmdName, payload: string) =
+  ## Atomically write one control command into a tmpfs command file in XDG_RUNTIME_DIR.
   let
     runtimeDir = getEnv("XDG_RUNTIME_DIR", "/tmp")
-    cmdPath = runtimeDir / "racha_desktop.cmd"
+    cmdPath = runtimeDir / cmdName
     tmpPath = cmdPath & "." & $getCurrentProcessId() & ".tmp"
   writeFile(tmpPath, payload.strip() & "\n")
   moveFile(tmpPath, cmdPath)
+
+proc writeRachaGardenCmd*(payload: string) =
+  ## Atomically write a control command to the running Japanese garden wallpaper without spawning a shell.
+  if not isRachaGardenRunning():
+    return
+  writeRuntimeCmd("racha_garden.cmd", payload)
+
+proc writeRachaDesktopCmd*(payload: string) =
+  ## Atomically deliver a control command to Racha Desktop, syncing outfit commands to Garden when running.
+  let trimmed = payload.strip()
+  let mateRunning = isRachaDesktopRunning()
+  if mateRunning:
+    writeRuntimeCmd("racha_desktop.cmd", trimmed)
+  if isRachaGardenRunning():
+    if trimmed.startsWith("outfit") or (trimmed == "quip" and not mateRunning):
+      writeRuntimeCmd("racha_garden.cmd", trimmed)
 
 proc toggleRachaDesktop() =
   ## Toggle Racha Desktop on high-steel with immediate pending feedback and zero extra launch hops.
   if isRachaDesktopRunning():
     echo "Racha Desktop: stopping"
     markRachaDesktopPending(ptStopping)
-    writeRachaDesktopCmd("quit")
+    writeRuntimeCmd("racha_desktop.cmd", "quit")
   else:
     echo "Racha Desktop: starting"
     markRachaDesktopPending(ptStarting)
     launchDetached(RachaDesktopCtlPath & " exec-mate")
+
+proc toggleRachaGarden() =
+  ## Toggle the 3-monitor Japanese garden wallpaper on high-steel with immediate pending feedback.
+  if isRachaGardenRunning():
+    echo "Racha Garden: stopping"
+    markRachaGardenPending(ptStopping)
+    writeRachaGardenCmd("quit")
+  else:
+    echo "Racha Garden: starting"
+    markRachaGardenPending(ptStarting)
+    launchDetached(RachaDesktopCtlPath & " exec-garden")
 
 proc executeButtonAction*(action: JsonNode) =
   ## Execute an already-resolved button action without consulting the current menu.
@@ -363,6 +396,8 @@ proc executeButtonAction*(action: JsonNode) =
       "~/bin/comfyui-start", "~/bin/comfyui-stop", "Monofuel ComfyUI (Azem)")
   of "rachaDesktop":
     toggleRachaDesktop()
+  of "rachaGarden":
+    toggleRachaGarden()
   of "mixerOverlay":
     if mixerOverlayStatus(){"visible"}.getBool(): activateMixerOverlay()
   of "obs": discard queueObsOperation(action["operation"].getStr())

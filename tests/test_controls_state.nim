@@ -231,6 +231,18 @@ suite "control visual selection":
     publishRachaDesktopObservation(running = false)
     check controlVisualState("rachaDesktop", readControlStatus()) == ""
 
+    publishRachaGardenObservation(running = false)
+    markRachaGardenPending(ptStarting)
+    check controlVisualState("rachaGarden", readControlStatus()) == "running"
+    publishRachaGardenObservation(running = false)
+    check controlVisualState("rachaGarden", readControlStatus()) == "running"
+    publishRachaGardenObservation(running = true)
+    check controlVisualState("rachaGarden", readControlStatus()) == "ready"
+    markRachaGardenPending(ptStopping)
+    check controlVisualState("rachaGarden", readControlStatus()) == "running"
+    publishRachaGardenObservation(running = false)
+    check controlVisualState("rachaGarden", readControlStatus()) == ""
+
   test "descriptions explain the observed state":
     check controlStatusDescription("discord", ready(true, true)).startsWith("Discord deafened")
     check controlStatusDescription("discord", ready(true, false)) == "Discord muted"
