@@ -34,11 +34,11 @@ From the checkout, enter the Nix development shell and run the tests:
 
 ```sh
 nix develop
-nimble test
+make test
 ```
 
 The shell supplies Nim and the command-line tools Knobby needs. Without Nix,
-use Nim 2.0 or newer, Nimble, `alsa-utils`, `pactl`, `wmctrl`, `curl`, and
+use Nim 2.0 or newer, Make, `alsa-utils`, `pactl`, `wmctrl`, `curl`, and
 `pgrep` (from `procps`). Mousepad lighting also uses `busctl` (from `systemd`)
 and the OpenRazer driver and user daemon; MIDI and audio work without OpenRazer.
 The daemon uses only Nim's standard library. Tests need neither the controller
@@ -90,7 +90,7 @@ The viewer uses Windy and Silky and can stay in the system tray. See
 [GUI setup](docs/gui.md) for installing its separate dependencies and launching it.
 The background daemon continues independently when the viewer exits.
 
-Install the verified daemon and tray viewer with:
+Build incrementally and install the daemon and tray viewer with:
 
 ```sh
 nix develop --command nim r tools/install.nim

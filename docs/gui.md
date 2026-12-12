@@ -14,15 +14,17 @@ From this checkout:
 nix develop --command nim r tools/install.nim
 ```
 
-The installer builds the pinned Nix package, runs hardware-free and isolated
-GUI checks, then switches `~/.local/share/knobby/current` to the verified build.
-A failed build leaves the installed version unchanged. The compiled binaries
+The installer uses `make` and Nim's incremental compilation, then copies changed
+executables into `~/.local/share/knobby/local`. Nix supplies the pinned runtime
+tools and libraries; installation does not build the whole Nix application or
+run tests. A failed compilation leaves the installed version unchanged. Binaries
 include their runtime wrappers; service startup needs neither the compiler
 nor the source checkout. New code takes effect after rebuilding and installing.
 
 The repository copies of both service units remain the source of truth. The
 installer copies them to the user unit directory, enables graphical-login
-startup, and restarts the daemon. It neither launches nor restarts the desktop
+startup, and restarts the daemon only when its code or OBS helper changed.
+It neither launches nor restarts the desktop
 GUI. For a new editor or IPC version, choose **Quit viewer** from the tray and
 run `~/.local/bin/knobby-gui`; saved configurations and drafts are retained.
 The custom-logic editor update uses IPC version 7, so an older running viewer
@@ -139,14 +141,15 @@ Nix package obtains pinned source archives directly. After deliberately changing
 `gui/app/nimby.lock`, refresh the archive hashes with
 `nim r tools/pin_nix_dependencies.nim` and review both lock files.
 
-Run `nimble test` for hardware-free checks. `nix build .#knobby` runs those
-checks and the GUI checks inside the package build. To run the isolated GUI
-checks directly:
+Use `make` to compile out-of-date executables and `make test` for the single
+hardware-free regression executable. It covers MIDI capture, browser-stream
+matching, remembered faders, OBS state, menu navigation and editor configuration.
+`nix build .#knobby` remains available for packaging without an install-time test
+gate. For an actual OBS or rendering regression, run the relevant isolated check:
 
 ```sh
 nix develop --command sh gui/app/tools/smoke.sh
-nix develop --command sh gui/app/tools/editor_smoke.sh
-nix develop --command nim r gui/app/tools/test_button_media.nim
+nix develop --command nim r gui/app/tools/test_obs_bridge.nim
 ```
 
 These use private Xvfb/Openbox and D-Bus sessions. They verify rendering,

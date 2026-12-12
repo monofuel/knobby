@@ -76,7 +76,11 @@
 
 ## Tests
 
-- Run `nimble test` to run all tests
+- Run `make test` (or `nim r tests/test.nim`) for the fast regression executable.
+- Keep routine builds and tests in seconds. Cover reported incidents and actual
+  behavior; do not gate installs on exhaustive GUI sessions or real timer waits.
+- Compile only out-of-date programs with `make`. Button configuration/artwork
+  changes use the shared configuration API and do not need a daemon rebuild.
 - Individual test files can be run individually `nim r tests/test_*.nim`
 - Unit tests must not call pactl, launch apps, or need the hardware. Test
   pure logic (parsing, fader math, coalescing) against lines from
@@ -99,7 +103,9 @@
 The daemon runs as a systemd user service. The reference copy is
 `docs/knobby.service`; the live copy is `~/.config/systemd/user/knobby.service`.
 
-- After code or service changes, build, check, and install the compiled Nix package:
+- After code or service changes, run focused regression checks and install the
+  incremental Nim build. Nix supplies tools/libraries, not a clean application
+  rebuild or a test gate on every installation:
 
 ```
 nix develop --command nim r tools/install.nim
@@ -109,7 +115,7 @@ nix develop --command nim r tools/install.nim
 - The GUI unit is `docs/knobby-gui.service`; it starts hidden at graphical
   login. Running `knobby-gui` activates that same process. The installer
   enables it for future logins without opening a desktop window.
-- Services execute verified prebuilt binaries. Restarting does not rebuild;
+- Services execute installed compiled binaries. Restarting does not rebuild;
   rebuild/install first. The daemon owns all device and audio observations.
 - Installation and verification must not launch or restart desktop GUI
   processes automatically. Preserve existing viewers and drafts; report an
