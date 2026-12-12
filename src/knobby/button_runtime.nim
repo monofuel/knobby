@@ -521,7 +521,7 @@ proc buttonDescription(button: ConfiguredButton, buttons: ButtonSet): string =
   of DiscordDeafenAction, OpenDiscordAction, MixerOverlayAction,
       DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction,
       ComfyRachaHighSteelAction, ComfyRachaAzemAction,
-      ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction:
+      ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction, RachaDesktopAction:
     namedActionDescription(button.action.kind)
 
 proc activeMixerCatalog*(): JsonNode =

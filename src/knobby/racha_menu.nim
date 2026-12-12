@@ -1,0 +1,89 @@
+## Pure Stream Deck Racha submenu definition and additive config installer.
+
+import
+  std/[json, tables],
+  ./button_config
+
+const
+  RachaMenuId* = "racha"
+  RachaRootKey* = 10
+  RachaCtlPath = "/home/monofuel/.local/bin/racha-desktop-ctl"
+  RachaStaticArtwork* = [
+    "racha/menu", "racha/back", "racha/quip",
+    "racha/outfit-monk", "racha/outfit-sage", "racha/outfit-sage-w",
+    "racha/outfit-gather", "racha/outfit-small", "racha/outfit-next"
+  ]
+  RachaDesktopPrefix* = "racha/desktop"
+  RachaOutfitButtons* = [
+    (key: 6, title: "Monk", cmd: RachaCtlPath & " cmd outfit 05", art: "racha/outfit-monk"),
+    (key: 7, title: "Sage", cmd: RachaCtlPath & " cmd outfit 02", art: "racha/outfit-sage"),
+    (key: 8, title: "Sage+W", cmd: RachaCtlPath & " cmd outfit 01", art: "racha/outfit-sage-w"),
+    (key: 9, title: "Gather", cmd: RachaCtlPath & " cmd outfit 04", art: "racha/outfit-gather"),
+    (key: 10, title: "Small+G", cmd: RachaCtlPath & " cmd outfit 06", art: "racha/outfit-small"),
+    (key: 11, title: "Next", cmd: RachaCtlPath & " cmd outfit-next", art: "racha/outfit-next")
+  ]
+
+proc rachaArtworkNames*(): seq[string] =
+  ## List every artwork asset name required by the Racha Stream Deck submenu.
+  for name in RachaStaticArtwork:
+    result.add(name)
+  result.add(RachaDesktopPrefix)
+  result.add(RachaDesktopPrefix & "-ready")
+  result.add(RachaDesktopPrefix & "-unavailable")
+
+proc staticFace(key: int, title: string, action: JsonNode, image: string): JsonNode =
+  ## Construct a standard static Stream Deck button face JSON object.
+  %*{"key": key, "title": title, "action": action,
+    "visual": {"image": image, "showTitle": false}}
+
+proc statefulDesktopFace(key: int, artwork: Table[string, string]): JsonNode =
+  ## Construct the live-polled Racha Desktop start/stop toggle button face.
+  %*{"key": key, "title": "Racha Mate", "customLogic": true,
+    "action": {"kind": "rachaDesktop"},
+    "visual": {
+      "image": artwork[RachaDesktopPrefix],
+      "showTitle": false,
+      "states": {
+        "ready": artwork[RachaDesktopPrefix & "-ready"],
+        "unavailable": artwork[RachaDesktopPrefix & "-unavailable"]
+      }
+    }}
+
+proc installRachaMenu*(source: JsonNode, artwork: Table[string, string]): JsonNode =
+  ## Add the Racha Desktop submenu on Home key 10 without touching other pages or occupied keys.
+  result = parseJson($source)
+  var root, existing: JsonNode
+  for menu in result["menus"]:
+    if menu["id"].getStr() == result["root"].getStr(): root = menu
+    if menu["id"].getStr() == RachaMenuId: existing = menu
+  if root.isNil: raise newException(ValueError, "Home menu is missing.")
+  let action = %*{"kind": "menu", "menu": RachaMenuId, "target": "deck"}
+  var slot = -1
+  for index, button in root["deck"].elems:
+    if button["key"].getInt() == RachaRootKey:
+      slot = index
+      if button["action"] != action and button["action"]{"kind"}.getStr() != "none":
+        raise newException(ValueError, "Home key 10 is occupied; refusing to replace it.")
+  if not existing.isNil:
+    if slot < 0 or root["deck"][slot]["action"] != action:
+      raise newException(ValueError, "An unrelated Racha menu already exists.")
+  else:
+    let home = parseJson($buttonAt(result, "deck-navigation", "deck", 1))
+    let toggle = parseJson($buttonAt(result, "obs", "deck", 5))
+    if home["action"] != %*{"kind": "menu", "menu": result["root"], "target": "deck"} or
+        toggle["action"]{"kind"}.getStr() != "deckMenu":
+      raise newException(ValueError, "Racha menu requires the existing Home1/Menu5 navigation.")
+    var deck = @[
+      home,
+      statefulDesktopFace(2, artwork),
+      staticFace(3, "Quip", %*{"kind": "command", "command": RachaCtlPath & " cmd quip"}, artwork["racha/quip"]),
+      toggle
+    ]
+    for outfit in RachaOutfitButtons:
+      deck.add(staticFace(outfit.key, outfit.title, %*{"kind": "command", "command": outfit.cmd}, artwork[outfit.art]))
+    deck.add(staticFace(15, "Back", %*{"kind": "back"}, artwork["racha/back"]))
+    result["menus"].add(%*{"id": RachaMenuId, "title": "Racha", "mixer": [], "deck": deck})
+    let entry = staticFace(RachaRootKey, "Racha", action, artwork["racha/menu"])
+    if slot < 0: root["deck"].add(entry)
+    else: root["deck"].elems[slot] = entry
+  validateButtonConfig(result)

@@ -57,6 +57,7 @@
           cp -r assets/spotify "$out/share/knobby/spotify-icons"
           cp -r assets/games "$out/share/knobby/games-icons"
           cp -r assets/monolab "$out/share/knobby/monolab-icons"
+          cp -r assets/racha "$out/share/knobby/racha-icons"
           ln -s ${obsAudioPlugin} "$out/share/knobby/obs-audio-plugin"
           makeWrapper "$out/libexec/knobby" "$out/bin/knobby" \
             --prefix PATH : "${pkgs.lib.makeBinPath runtimeTools}"

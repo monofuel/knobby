@@ -298,6 +298,8 @@ proc executeButtonAction*(action: JsonNode) =
   of "comfyMonofuelAzem":
     toggleAzemComfy(MonofuelComfyContainer, MonofuelComfyPort, "~/bin/comfyui-start",
       "~/bin/comfyui-stop", "Monofuel ComfyUI (Azem)")
+  of "rachaDesktop":
+    launchDetached("/home/monofuel/.local/bin/racha-desktop-ctl toggle")
   of "mixerOverlay":
     if mixerOverlayStatus(){"visible"}.getBool(): activateMixerOverlay()
   of "obs": discard queueObsOperation(action["operation"].getStr())

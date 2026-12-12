@@ -39,10 +39,19 @@ type
     monofuelHighSteel*: ComfyInstanceObservation
     monofuelAzem*: ComfyInstanceObservation
 
+  RachaDesktopObservation* = object
+    ## Live process observation for Racha Desktop on high-steel.
+    observed*: bool
+    running*: bool
+    error*: string
+    observedMs*: int64
+    updatedMs*: int64
+
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
     "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo",
-    "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem"]
+    "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem",
+    "rachaDesktop"]
   ControlStaleMs* = 4000
   LiveState* = "live"
   MutedMicState* = "muted"
@@ -64,6 +73,7 @@ var
   discordShared {.guard: controlsLock.}: DiscordObservation
   hippoTurboShared {.guard: controlsLock.}: HippoTurboObservation
   comfyShared {.guard: controlsLock.}: ComfyObservation
+  rachaDesktopShared {.guard: controlsLock.}: RachaDesktopObservation
 
 initLock(controlsLock)
 
@@ -131,6 +141,18 @@ proc publishComfyObservation*(observation: ComfyObservation) {.gcsafe.} =
     if entry[].updatedMs == 0: entry[].updatedMs = nowWall
   {.cast(gcsafe).}:
     withLock controlsLock: deepCopy(comfyShared, stamped)
+
+proc publishRachaDesktopObservation*(running: bool, error = "") {.gcsafe.} =
+  ## Replace the shared Racha Desktop observation with the newest worker poll.
+  let obs = RachaDesktopObservation(
+    observed: true,
+    running: running,
+    error: error,
+    observedMs: controlClockMs(),
+    updatedMs: wallMs()
+  )
+  {.cast(gcsafe).}:
+    withLock controlsLock: deepCopy(rachaDesktopShared, obs)
 
 proc isFreshControl(observedMs, nowMs: int64): bool =
   ## Accept an observation made within the staleness window of the reader's clock.
@@ -237,34 +259,57 @@ proc comfyInstanceStatus*(inst: ComfyInstanceObservation, nowMs: int64): JsonNod
     "blockedByTurbo": inst.blockedByTurbo, "locked": inst.locked,
     "error": error, "updatedMs": inst.updatedMs}
 
+proc rachaDesktopStatus*(rd: RachaDesktopObservation, nowMs: int64): JsonNode =
+  ## Describe Racha Desktop on high-steel as ready (running), off, or unavailable.
+  var
+    state = UnavailableControlState
+    error = rd.error
+  if not rd.observed:
+    error = "Waiting for Racha Desktop status"
+  elif nowMs - rd.observedMs > ControlStaleMs * 3:
+    error = "Racha Desktop status is stale"
+  elif rd.error.len > 0:
+    discard
+  elif rd.running:
+    state = ReadyState
+    error = ""
+  else:
+    state = "off"
+    error = ""
+  result = %*{"state": state, "running": rd.running, "error": error, "updatedMs": rd.updatedMs}
+
 proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs: int64,
-    turbo = HippoTurboObservation(), comfy = ComfyObservation()): JsonNode =
+    turbo = HippoTurboObservation(), comfy = ComfyObservation(),
+    rachaDesktop = RachaDesktopObservation()): JsonNode =
   ## Combine control observations into the shared status contract.
   %*{"systemMic": systemMicStatus(mic, nowMs), "discord": discordStatus(discord, nowMs),
     "hippoTurbo": hippoTurboStatus(turbo, nowMs),
     "comfyRachaHighSteel": comfyInstanceStatus(comfy.rachaHighSteel, nowMs),
     "comfyRachaAzem": comfyInstanceStatus(comfy.rachaAzem, nowMs),
     "comfyMonofuelHighSteel": comfyInstanceStatus(comfy.monofuelHighSteel, nowMs),
-    "comfyMonofuelAzem": comfyInstanceStatus(comfy.monofuelAzem, nowMs)}
+    "comfyMonofuelAzem": comfyInstanceStatus(comfy.monofuelAzem, nowMs),
+    "rachaDesktop": rachaDesktopStatus(rachaDesktop, nowMs)}
 
 proc unavailableControlStatus*(): JsonNode =
   ## Return the status reported before any control has been observed.
   controlStatusJson(MicObservation(), DiscordObservation(), 0)
 
 proc readControlStatus*(): JsonNode {.gcsafe.} =
-  ## Return an owned copy of the microphone, Discord, HippoLeap Turbo, and ComfyUI control status.
+  ## Return an owned copy of the microphone, Discord, HippoLeap Turbo, ComfyUI, and Racha Desktop status.
   var
     mic: MicObservation
     discord: DiscordObservation
     turbo: HippoTurboObservation
     comfy: ComfyObservation
+    rachaDesktop: RachaDesktopObservation
   {.cast(gcsafe).}:
     withLock controlsLock:
       deepCopy(mic, micShared)
       deepCopy(discord, discordShared)
       deepCopy(turbo, hippoTurboShared)
       deepCopy(comfy, comfyShared)
-  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy)
+      deepCopy(rachaDesktop, rachaDesktopShared)
+  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy, rachaDesktop)
   result["calls"] = readDiscordCallStatus()
 
 proc readIndicators*(): JsonNode {.gcsafe.} =
@@ -322,6 +367,11 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     case controls{action}{"state"}.getStr()
     of ReadyState: result = ReadyVisual
     of "running": result = RunningVisual
+    of "off": result = BaseVisual
+    else: result = UnavailableVisual
+  of "rachaDesktop":
+    case controls{"rachaDesktop"}{"state"}.getStr()
+    of ReadyState: result = ReadyVisual
     of "off": result = BaseVisual
     else: result = UnavailableVisual
   else:
@@ -383,6 +433,12 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
     of "running": result = label & " starting"
     of "off": result = label & " OFF; press to start"
     else: result = label & " unavailable: " & inst{"error"}.getStr("Waiting for status")
+  of "rachaDesktop":
+    let rd = controls{"rachaDesktop"}
+    case rd{"state"}.getStr()
+    of ReadyState: result = "Racha Desktop ON; press to stop"
+    of "off": result = "Racha Desktop OFF; press to start"
+    else: result = "Racha Desktop status unavailable: " & rd{"error"}.getStr("Waiting for status")
   else:
     result = ""
 

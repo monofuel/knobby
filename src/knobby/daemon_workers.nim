@@ -243,10 +243,26 @@ proc probeAzemComfyHttp(port: int): ComfyInstanceObservation =
   else:
     result = ComfyInstanceObservation(observed: true, running: false, ready: false)
 
+proc isRachaDesktopRunning(): bool =
+  ## Check whether Racha Desktop is alive via its XDG runtime PID file and /proc cmdline.
+  let runtimeDir = getEnv("XDG_RUNTIME_DIR", "/tmp")
+  let pidPath = runtimeDir / "racha_desktop.pid"
+  if not fileExists(pidPath):
+    return false
+  try:
+    let pid = readFile(pidPath).strip()
+    if pid.len == 0:
+      return false
+    let cmdPath = "/proc" / pid / "cmdline"
+    fileExists(cmdPath) and "racha_desktop" in readFile(cmdPath)
+  except CatchableError:
+    false
+
 proc runComfy() {.thread.} =
-  ## Observe Racha (:8188) and Monofuel (:8189) ComfyUI instances on high-steel and Azem.
+  ## Observe Racha (:8188) and Monofuel (:8189) ComfyUI instances plus Racha Desktop liveness.
   while not shouldStop():
     try:
+      publishRachaDesktopObservation(running = isRachaDesktopRunning())
       let turboActive = isHighSteelTurboActive()
       let rachaHsRunning = isLocalDockerRunning(RachaComfyContainer)
       let monoHsRunning = isLocalDockerRunning(MonofuelComfyContainer)

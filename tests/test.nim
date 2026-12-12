@@ -2,4 +2,4 @@ import
   ./[test_midi_events, test_actions, test_fader_cache, test_obs_state,
     test_custom_buttons, test_workflow_menu,
     test_deck_recovery, test_ffxiv_launch,
-    test_viewer_data, test_spotify]
+    test_viewer_data, test_spotify, test_racha_menu]
