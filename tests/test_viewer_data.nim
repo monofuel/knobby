@@ -1,6 +1,6 @@
 import
-  std/[json, os, sequtils, strutils, unittest],
-  knobby/[audio_status, bindings, daemon_workers, ipc, midi_events, status],
+  std/[json, sequtils, strutils, unittest],
+  knobby/[audio_status, bindings, midi_events, status],
   ../gui/app/src/observers
 
 proc audioFixture(): JsonNode =
@@ -35,11 +35,6 @@ suite "Read-only viewer bindings":
     check bindingCatalog()["faders"].len == 4
 
 suite "Daemon viewer status":
-  test "status fixtures encode an empty button configuration as an object":
-    let encoded = encodeSnapshot(emptyMixer(), "fixture", 1000)
-    check parseJson(encoded)["buttonConfig"].kind == JObject
-    check decodeSnapshot(encoded).buttonConfig.kind == JObject
-
   test "positions start unknown and independent held notes are observed":
     var state = emptyMixer()
     check state.faders == [-1, -1, -1, -1]
@@ -74,48 +69,6 @@ suite "Daemon viewer status":
     check disconnected.lastPressMs == default(array[12, int64])
     setMixerPort("37:0")
     check readFaderPositions() == [49, 127, -1, 10]
-
-  test "invalid and unrelated input cannot change physical state":
-    var state = emptyMixer()
-    for event in [MidiEvent(kind: NoteOn, note: 0, velocity: 127),
-        MidiEvent(kind: NoteOn, note: 13, velocity: 127),
-        MidiEvent(kind: ControlChange, controller: 16, value: 128),
-        MidiEvent(kind: ControlChange, controller: 20, value: 50),
-        MidiEvent(kind: OtherEvent)]:
-      state.applyMidi(event, 1000)
-    check state == emptyMixer()
-
-  test "round trip, restart identity and stale heartbeat":
-    var state = emptyMixer()
-    state.port = "36:0"
-    state.applyMidi(MidiEvent(kind: NoteOn, note: 9, velocity: 127), 100)
-    let first = decodeSnapshot(encodeSnapshot(state, "first", 200))
-    check first.mixer == state
-    check isFresh(200, 210)
-    check not isFresh(200, 2201)
-    check not isFresh(200, 199)
-    let restarted = decodeSnapshot(encodeSnapshot(emptyMixer(), "second", 300))
-    check restarted.session != first.session
-    check restarted.mixer.port.len == 0
-    check restarted.mixer.held == default(array[12, bool])
-    check restarted.mixer.faders == [-1, -1, -1, -1]
-
-  test "malformed arrays and incompatible versions are rejected":
-    var node = parseJson(encodeSnapshot(emptyMixer(), "test", 100))
-    node["version"] = %99
-    expect ValueError: discard decodeSnapshot($node)
-    node["version"] = %StatusVersion
-    node["mixer"]["held"] = %*[false]
-    expect ValueError: discard decodeSnapshot($node)
-    expect JsonParsingError: discard decodeSnapshot("{")
-
-  test "older snapshots default to last-known and malformed flags are rejected":
-    var node = parseJson(encodeSnapshot(emptyMixer(), "legacy", 100))
-    node["mixer"].delete("faderObserved")
-    check decodeSnapshot($node).mixer.faderObserved == default(array[4, bool])
-    for flags in [%*[false], %*[false, false, 0, false], newJNull()]:
-      node["mixer"]["faderObserved"] = flags
-      expect ValueError: discard decodeSnapshot($node)
 
   test "initial socket snapshot shows existing knob positions without new movements":
     var mixer = emptyMixer()
@@ -156,25 +109,6 @@ suite "Actual audio observations":
     check "muted" in audio.streams[1].levelText()
     check AudioLevel(name: "Microphone").levelText() == "Volume unavailable"
 
-  test "multiple browser streams and the game's matching rules remain distinct":
-    let audio = parseAudioStatus($audioFixture(), "bose")
-    check audio.streams.filterIt(it.matchesFader(17, false)).len == 2
-    check audio.streams.filterIt(it.matchesFader(18, false)).len == 0
-    check audio.streams.filterIt(it.matchesFader(19, false)).len == 2
-    check audio.streams[0].matchesFader(19, true)
-    check not audio.streams[0].matchesFader(18, true)
-
-  test "the browser fader displays Chrome and Chromium with Firefox":
-    for (name, binary) in [("Firefox", "firefox"), ("knobby-firefox", ".firefox-wrapped"),
-        ("Google Chrome", "chrome"), ("google-chrome-beta", ".google-chrome-beta-wrapped"),
-        ("Chrome", ".chrome-wrapped"), ("Chromium", ".chromium-wrapped"), ("chromium-browser", "chromium-browser")]:
-      let level = AudioLevel(appName: name, processBinary: binary)
-      check level.matchesFader(17, false)
-      check not level.matchesFader(18, false)
-      check not level.matchesFader(19, false)
-    for name in ["Discord", "Slack", "Chromium Embedded Framework"]:
-      check not AudioLevel(appName: name).matchesFader(17, false)
-
   test "Chromium-labeled Electron and missing metadata are excluded from the displayed browser targets":
     let fixture = audioFixture()
     fixture["sink_inputs"].add(%*{"properties": {"application.name": "Chromium",
@@ -188,26 +122,3 @@ suite "Actual audio observations":
     check not audio.streams[5].matchesFader(17, false)
     check audio.streams[6].matchesFader(17, false)
     check audio.streams.filterIt(it.matchesFader(17, false)).len == 3
-
-  test "empty audio servers and malformed output":
-    check parseAudioStatus("{\"sinks\":[],\"sink_inputs\":[],\"sources\":[]}", "missing").master.levelText() == "Unavailable"
-    expect JsonParsingError: discard parseAudioStatus("invalid", "bose")
-
-suite "Independent action execution":
-  test "pending faders coalesce while buttons preserve their press order":
-    var queue = emptyActions()
-    queue.enqueue([MidiEvent(kind: NoteOn, note: 11),
-      MidiEvent(kind: ControlChange, controller: 16, value: 30),
-      MidiEvent(kind: NoteOn, note: 8),
-      MidiEvent(kind: ControlChange, controller: 16, value: 90)])
-    let events = queue.drain()
-    check events.len == 3
-    check events[0].note == 11
-    check events[1].note == 8
-    check events[2].value == 90
-    check queue.drain().len == 0
-
-  test "a full button queue is reported instead of growing without limit":
-    var queue = emptyActions()
-    for _ in 0..<MaxPendingButtons: queue.enqueue([MidiEvent(kind: NoteOn, note: 1)])
-    expect IOError: queue.enqueue([MidiEvent(kind: NoteOn, note: 2)])

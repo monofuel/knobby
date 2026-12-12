@@ -12,11 +12,28 @@ type
     closes: int
 
 const
+  AssetDirectory = currentSourcePath().parentDir().parentDir() / "assets" / "stream_deck"
   NoWriteLimit = -1
   PermissionDenied = "Permission denied"
   UploadDisconnect = "No such device\nAdditional info: /dev/hidraw3"
   IdleDisconnect = "No such device\nAdditional info: Stream Deck disconnected."
   MaxDiscoveries = 50
+
+proc jpegFrame(jpeg: string): string =
+  ## Extract the baseline frame header before the compressed scan begins.
+  doAssert jpeg[0..1] == "\xff\xd8"
+  var offset = 2
+  while offset + 4 <= jpeg.len:
+    doAssert jpeg[offset] == '\xff'
+    let
+      marker = jpeg[offset + 1]
+      size = (ord(jpeg[offset + 2]) shl 8) or ord(jpeg[offset + 3])
+    doAssert size >= 2 and offset + size + 2 <= jpeg.len
+    if marker == '\xc0':
+      return jpeg[offset + 4..<offset + size + 2]
+    doAssert marker != '\xda'
+    offset += size + 2
+  raise newException(ValueError, "Missing baseline JPEG frame header.")
 
 proc builtinPrepare(config: JsonNode): JsonNode {.gcsafe.} =
   ## Prepare every menu as embedded images, numbered differently per menu.
@@ -94,7 +111,13 @@ proc uploadedKeys(fake: FakeDeck): int =
     if fake.firstReport(key).len > 0:
       inc result
 
-suite "Stream Deck supervisor recovery":
+suite "Reported Stream Deck image and replug failures":
+  test "bundled assets use the hardware-verified 72-pixel baseline 4:2:0 format":
+    for number in 1..StreamDeckKeyCount:
+      for suffix in ["-normal.jpg", "-pressed.jpg"]:
+        let frame = jpegFrame(readFile(AssetDirectory / ($number & suffix)))
+        check frame == "\x08\x00\x48\x00\x48\x03\x01\x22\x00\x02\x11\x00\x03\x11\x00"
+
   test "rediscovers, retries, restores the current page, and logs each failure":
     let root = getTempDir() / ("knobby-deck-recovery-" & $getCurrentProcessId())
     removeDir(root)

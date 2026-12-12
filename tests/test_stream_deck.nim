@@ -17,23 +17,6 @@ type
 
 const
   TestIdentity = "HID_ID=0003:00000FD9:00000080\nHID_NAME=Elgato Stream Deck MK.2\n"
-  AssetDirectory = currentSourcePath().parentDir().parentDir() / "assets" / "stream_deck"
-
-proc jpegFrame(jpeg: string): string =
-  ## Extract the baseline frame header before the compressed scan begins.
-  doAssert jpeg[0..1] == "\xff\xd8"
-  var offset = 2
-  while offset + 4 <= jpeg.len:
-    doAssert jpeg[offset] == '\xff'
-    let
-      marker = jpeg[offset + 1]
-      size = (ord(jpeg[offset + 2]) shl 8) or ord(jpeg[offset + 3])
-    doAssert size >= 2 and offset + size + 2 <= jpeg.len
-    if marker == '\xc0':
-      return jpeg[offset + 4..<offset + size + 2]
-    doAssert marker != '\xda'
-    offset += size + 2
-  raise newException(ValueError, "Missing baseline JPEG frame header.")
 
 proc keyReport(pressed: openArray[int]): string =
   ## Construct a synthetic report containing the complete state of fifteen keys.
@@ -227,12 +210,6 @@ suite "Stream Deck discovery and session ownership":
     check fake.closes == 2
 
 suite "Standalone Stream Deck demo":
-  test "bundled assets use the hardware-verified 72-pixel baseline 4:2:0 format":
-    for number in 1..StreamDeckKeyCount:
-      for suffix in ["-normal.jpg", "-pressed.jpg"]:
-        let frame = jpegFrame(readFile(AssetDirectory / ($number & suffix)))
-        check frame == "\x08\x00\x48\x00\x48\x03\x01\x22\x00\x02\x11\x00\x03\x11\x00"
-
   test "highlight simultaneous presses, restore releases and show logo on exit":
     let
       fake = FakeDeck(reports: @[keyReport([0, 14]), keyReport([])])
