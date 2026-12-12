@@ -238,10 +238,9 @@ proc probeAzemComfyHttp(port: int): ComfyInstanceObservation =
     result = ComfyInstanceObservation(observed: true, running: false, ready: false)
 
 proc runComfy() {.thread.} =
-  ## Observe Racha (:8188) and Monofuel (:8189) ComfyUI instances plus Racha Desktop liveness.
+  ## Observe Racha (:8188) and Monofuel (:8189) ComfyUI instances.
   while not shouldStop():
     try:
-      publishRachaDesktopObservation(running = isRachaDesktopRunning())
       let turboActive = isHighSteelTurboActive()
       let rachaHsRunning = isLocalDockerRunning(RachaComfyContainer)
       let monoHsRunning = isLocalDockerRunning(MonofuelComfyContainer)
@@ -276,6 +275,7 @@ proc serveState*(server: LocalServer) =
     previous = ""
     lastSent = 0'i64
   while not shouldStop():
+    publishRachaDesktopObservation(running = isRachaDesktopRunning())
     let snapshot = readKnobbyState()
     let message = %*{"version": ProtocolVersion, "type": "state", "state": encodeState(snapshot)}
     for request in server.pollRequests():

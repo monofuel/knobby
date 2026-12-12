@@ -211,6 +211,7 @@ const
   RachaComfyPort* = 8188
   MonofuelComfyPort* = 8189
   RachaDesktopCtlPath = "/home/monofuel/.local/bin/racha-desktop-ctl"
+  RachaDesktopCmdPrefix = RachaDesktopCtlPath & " cmd "
 
 proc isLocalDockerRunning*(containerName: string): bool =
   ## Report whether a local Docker container on high-steel is currently running.
@@ -304,22 +305,38 @@ proc toggleAzemComfy(actionKind, containerName: string, port: int, startScript, 
     markComfyPending(actionKind, ptStarting)
     launchDetached(fmt"ssh -o BatchMode=yes -o ConnectTimeout=5 {AzemSshTarget} " & quoteShell(startScript))
 
+proc writeRachaDesktopCmd*(payload: string) =
+  ## Atomically write a control command to Racha Desktop's tmpfs command file without spawning a shell.
+  if not isRachaDesktopRunning():
+    return
+  let
+    runtimeDir = getEnv("XDG_RUNTIME_DIR", "/tmp")
+    cmdPath = runtimeDir / "racha_desktop.cmd"
+    tmpPath = cmdPath & "." & $getCurrentProcessId() & ".tmp"
+  writeFile(tmpPath, payload.strip() & "\n")
+  moveFile(tmpPath, cmdPath)
+
 proc toggleRachaDesktop() =
-  ## Toggle Racha Desktop on high-steel with immediate pending feedback.
+  ## Toggle Racha Desktop on high-steel with immediate pending feedback and zero extra launch hops.
   if isRachaDesktopRunning():
     echo "Racha Desktop: stopping"
     markRachaDesktopPending(ptStopping)
-    launchDetached(RachaDesktopCtlPath & " stop")
+    writeRachaDesktopCmd("quit")
   else:
     echo "Racha Desktop: starting"
     markRachaDesktopPending(ptStarting)
-    launchDetached(RachaDesktopCtlPath & " start")
+    launchDetached(RachaDesktopCtlPath & " exec-mate")
 
 proc executeButtonAction*(action: JsonNode) =
   ## Execute an already-resolved button action without consulting the current menu.
   case action{"kind"}.getStr()
   of "none": discard
-  of "command": launchDetached(action["command"].getStr())
+  of "command":
+    let cmd = action["command"].getStr()
+    if cmd.startsWith(RachaDesktopCmdPrefix):
+      writeRachaDesktopCmd(cmd[RachaDesktopCmdPrefix.len .. ^1])
+    else:
+      launchDetached(cmd)
   of "grok": launchDetached(GrokCommand)
   of "claude": launchDetached(ClaudeCommand)
   of "ffxiv": launchFfxiv()
