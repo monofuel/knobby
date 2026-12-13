@@ -184,6 +184,7 @@ const
 
 proc runHippoTurbo() {.thread.} =
   ## Observe high-steel HippoLeap systemd and /health readiness independently of audio and input.
+  var vrAutoStopTriggered = false
   while not shouldStop():
     try:
       let (stateOut, stateCode) = runShellCommand("systemctl --user show -p ActiveState --value " & HippoLeapServiceName)
@@ -196,7 +197,14 @@ proc runHippoTurbo() {.thread.} =
         let isDeactivating = activeState == "deactivating"
         var isReady = false
         var isDraining = isDeactivating
-        if isActive or isActivating:
+        if not isActive and not isActivating:
+          vrAutoStopTriggered = false
+        let vrRunning = isHighSteelVrRunning()
+        if shouldAutoStopHippoTurboForVr(vrRunning, isActive, isActivating, isDraining, vrAutoStopTriggered):
+          vrAutoStopTriggered = true
+          stopHippoTurbo("VR detected on high-steel")
+          isDraining = true
+        elif isActive or isActivating:
           let (healthOut, healthCode) = runShellCommand("curl -s --max-time 1 " & HippoLeapHealthUrl)
           if healthCode == 0 and healthOut.strip().len > 0:
             try:
@@ -208,8 +216,9 @@ proc runHippoTurbo() {.thread.} =
             except CatchableError:
               discard
         let blockedByComfy = not (isActive or isActivating or isDraining) and isHighSteelComfyRunning()
+        let blockedByVr = not (isActive or isActivating or isDraining) and vrRunning
         publishHippoTurboObservation(isActive, isActivating, isReady, isDraining,
-          blockedByComfy = blockedByComfy)
+          blockedByComfy = blockedByComfy, blockedByVr = blockedByVr)
     except CatchableError as error:
       publishHippoTurboObservation(false, false, false, false, error.msg)
     for _ in 0..<RetryMs div WorkerPollMs:

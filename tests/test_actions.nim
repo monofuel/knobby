@@ -163,3 +163,15 @@ suite "finalFaderValues":
       MidiEvent(kind: OtherEvent),
     ]
     check finalFaderValues(events).len == 0
+
+  test "recognizes VR runtime process names":
+    check isVrProcessName("vrserver\n")
+    check isVrProcessName("vrcompositor")
+    check isVrProcessName("vrmonitor")
+    check isVrProcessName("vrstartup")
+    check isVrProcessName("vrstartup.sh")
+    check isVrProcessName("wivrn-server")
+    check isVrProcessName("monado-service")
+    check not isVrProcessName("hippo_leap")
+    check not isVrProcessName("firefox")
+    check not isVrProcessName("vrwebhelper")

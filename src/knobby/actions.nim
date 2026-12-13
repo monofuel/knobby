@@ -203,6 +203,8 @@ proc openDiscord() =
 const
   HippoLeapServiceName* = "hippo-leap.service"
   HippoLeapDrainUrl* = "http://127.0.0.1:1235/admin/drain"
+  VrProcessNames* = ["vrstartup", "vrstartup.sh", "vrserver", "vrcompositor",
+    "vrmonitor", "wivrn-server", "monado-service"]
   RachaComfyContainer* = "racha-comfyui"
   MonofuelComfyContainer* = "code_amd-comfyui-1"
   MonofuelComfyRoot* = "/mnt/steel-chest/Monolab/Home/monofuel/Documents/AI/comfyui"
@@ -249,6 +251,34 @@ proc isRachaGardenRunning*(): bool =
   ## Check whether the 3-monitor Japanese garden wallpaper is alive via its XDG runtime PID file.
   isRachaPidRunning("racha_garden.pid")
 
+proc isVrProcessName*(comm: string): bool =
+  ## Report whether a Linux /proc comm name identifies an active VR runtime process.
+  comm.strip() in VrProcessNames
+
+proc isHighSteelVrRunning*(): bool {.gcsafe.} =
+  ## Scan /proc for live VR runtime processes without spawning external commands.
+  try:
+    for kind, entry in walkDir("/proc"):
+      if kind != pcDir:
+        continue
+      let pidName = entry.lastPathPart
+      if pidName.len == 0 or not allCharsInSet(pidName, Digits):
+        continue
+      let commPath = entry / "comm"
+      if not fileExists(commPath):
+        continue
+      try:
+        if not isVrProcessName(readFile(commPath)):
+          continue
+        let cmdPath = entry / "cmdline"
+        if fileExists(cmdPath) and readFile(cmdPath).len > 0:
+          return true
+      except CatchableError:
+        discard
+  except CatchableError:
+    discard
+  false
+
 proc isHighSteelComfyRunning*(): bool =
   ## Report whether either Racha or personal Monofuel ComfyUI is running on high-steel.
   isLocalDockerRunning(RachaComfyContainer) or isLocalDockerRunning(MonofuelComfyContainer)
@@ -258,18 +288,28 @@ proc isHighSteelTurboActive*(): bool =
   let (stateOut, _) = runShellCommand("systemctl --user show -p ActiveState --value " & HippoLeapServiceName)
   stateOut.strip() in ["active", "activating", "reloading", "deactivating"]
 
+proc stopHippoTurbo*(reason = "") {.gcsafe.} =
+  ## Gracefully drain and stop high-steel's HippoLeap Turbo systemd user service.
+  if reason.len > 0:
+    echo fmt"Hippo Turbo ({reason}): draining and stopping {HippoLeapServiceName}"
+  else:
+    echo fmt"Hippo Turbo: draining and stopping {HippoLeapServiceName}"
+  markHippoTurboPending(ptStopping)
+  {.cast(gcsafe).}:
+    launchDetached(
+      "curl -sf --max-time 2 -X POST " & HippoLeapDrainUrl &
+      " >/dev/null 2>&1 || true; systemctl --user stop " & HippoLeapServiceName)
+
 proc toggleHippoTurbo() =
   ## Toggle the high-steel HippoLeap Turbo systemd user service with graceful drain on stop.
   let (stateOut, _) = runShellCommand("systemctl --user show -p ActiveState --value " & HippoLeapServiceName)
   let activeState = stateOut.strip()
   if activeState in ["active", "activating", "reloading"]:
-    echo fmt"Hippo Turbo ({activeState}): draining and stopping {HippoLeapServiceName}"
-    markHippoTurboPending(ptStopping)
-    launchDetached(
-      "curl -sf --max-time 2 -X POST " & HippoLeapDrainUrl &
-      " >/dev/null 2>&1 || true; systemctl --user stop " & HippoLeapServiceName)
+    stopHippoTurbo(activeState)
   elif isHighSteelComfyRunning():
     echo "Hippo Turbo blocked: ComfyUI is running on high-steel; stop ComfyUI first."
+  elif isHighSteelVrRunning():
+    echo "Hippo Turbo blocked: VR is running on high-steel; exit VR first."
   else:
     echo fmt"Hippo Turbo ({activeState}): starting {HippoLeapServiceName}"
     markHippoTurboPending(ptStarting)

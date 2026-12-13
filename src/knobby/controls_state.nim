@@ -24,7 +24,7 @@ type
   HippoTurboObservation* = object
     ## The HippoLeap worker's newest view of high-steel's local turbo inference service.
     observed*: bool
-    serviceActive*, serviceActivating*, ready*, draining*, blockedByComfy*: bool
+    serviceActive*, serviceActivating*, ready*, draining*, blockedByComfy*, blockedByVr*: bool
     pending*: PendingTransition
     pendingUntilMs*: int64
     error*: string
@@ -227,8 +227,13 @@ proc markRachaGardenPending*(pending: PendingTransition,
       rachaGardenShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
       rachaGardenShared.updatedMs = nowWall
 
+proc shouldAutoStopHippoTurboForVr*(vrRunning, serviceActive, serviceActivating,
+    draining, alreadyTriggered: bool): bool =
+  ## Trigger one automatic HippoLeap Turbo drain/stop when VR starts while Turbo is active.
+  vrRunning and (serviceActive or serviceActivating) and not draining and not alreadyTriggered
+
 proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, draining: bool,
-    error = "", blockedByComfy = false) {.gcsafe.} =
+    error = "", blockedByComfy = false, blockedByVr = false) {.gcsafe.} =
   ## Replace the shared HippoLeap Turbo observation while reconciling any pending transition.
   let
     nowMono = controlClockMs()
@@ -240,6 +245,7 @@ proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, drai
     ready: ready,
     draining: draining,
     blockedByComfy: blockedByComfy,
+    blockedByVr: blockedByVr,
     error: error,
     observedMs: nowMono,
     updatedMs: nowWall)
@@ -250,7 +256,7 @@ proc publishHippoTurboObservation*(serviceActive, serviceActivating, ready, drai
         of ptNone: true
         of ptStarting:
           (ready and not draining) or error.len > 0 or
-            (not serviceActive and not serviceActivating and blockedByComfy)
+            (not serviceActive and not serviceActivating and (blockedByComfy or blockedByVr))
         of ptStopping:
           (not serviceActive and not serviceActivating and not draining) or error.len > 0
       let reconciled = reconcilePending(
@@ -417,12 +423,16 @@ proc hippoTurboStatus*(turbo: HippoTurboObservation, nowMs: int64): JsonNode =
   elif turbo.blockedByComfy:
     state = UnavailableControlState
     error = "Blocked while ComfyUI is running on high-steel"
+  elif turbo.blockedByVr:
+    state = UnavailableControlState
+    error = "Blocked while VR is running on high-steel"
   else:
     state = "off"
     error = ""
   result = %*{"state": state, "active": turbo.serviceActive, "ready": turbo.ready,
     "draining": turbo.draining or stopping, "stopping": stopping,
     "blockedByComfy": turbo.blockedByComfy,
+    "blockedByVr": turbo.blockedByVr,
     "error": error, "updatedMs": turbo.updatedMs}
 
 proc comfyInstanceStatus*(inst: ComfyInstanceObservation, nowMs: int64): JsonNode =
@@ -662,6 +672,8 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
     else:
       if turbo.flag("blockedByComfy"):
         result = "High Steel HippoLeap Turbo blocked: ComfyUI is running on high-steel"
+      elif turbo.flag("blockedByVr"):
+        result = "High Steel HippoLeap Turbo blocked: VR is running on high-steel"
       else:
         result = "High Steel HippoLeap status unavailable: " & turbo{"error"}.getStr("Waiting for service status")
   of "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem":

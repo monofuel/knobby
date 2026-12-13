@@ -109,6 +109,16 @@ suite "control visual selection":
       HippoTurboObservation(observed: true, blockedByComfy: true, observedMs: 1000))
     check controlVisualState("hippoTurbo", blockedTurbo) == "unavailable"
     check "ComfyUI" in controlStatusDescription("hippoTurbo", blockedTurbo)
+    let vrBlockedTurbo = controlStatusJson(MicObservation(), DiscordObservation(), 1000,
+      HippoTurboObservation(observed: true, blockedByVr: true, observedMs: 1000))
+    check controlVisualState("hippoTurbo", vrBlockedTurbo) == "unavailable"
+    check "VR" in controlStatusDescription("hippoTurbo", vrBlockedTurbo)
+    check shouldAutoStopHippoTurboForVr(true, true, false, false, false)
+    check shouldAutoStopHippoTurboForVr(true, false, true, false, false)
+    check not shouldAutoStopHippoTurboForVr(false, true, false, false, false)
+    check not shouldAutoStopHippoTurboForVr(true, false, false, false, false)
+    check not shouldAutoStopHippoTurboForVr(true, true, false, true, false)
+    check not shouldAutoStopHippoTurboForVr(true, true, false, false, true)
 
   test "ComfyUI Monolab controls distinguish off, starting, ready, blocked, locked, and unreachable":
     for kind in ["comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem"]:
