@@ -1,64 +1,200 @@
+## Generate 72x72 Knobby-styled pixel-art Stream Deck PNGs for the Monolab ComfyUI submenu.
+
 import
-  std/[os, osproc, strformat, strutils]
+  std/[os, tables],
+  ./pixel_button
 
-proc findBoldFont(): string =
-  let (outText, code) = execCmdEx("fc-match -f '%{file}' 'DejaVu Sans:style=Bold'")
-  if code == 0 and outText.strip().len > 0:
-    return outText.strip()
-  quit("Could not locate DejaVu Sans Bold via fc-match.", 1)
-
-proc escText(s: string): string =
-  s.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
-
-proc renderCard(font, outPath, borderHex, bgHex, accentHex, topText, midText, botText: string) =
-  createDir(outPath.parentDir())
-  let
-    t1 = escText(topText)
-    t2 = escText(midText)
-    t3 = escText(botText)
-    vf = @[
-      fmt"drawbox=x=0:y=0:w=288:h=288:color={borderHex}:t=12",
-      fmt"drawbox=x=18:y=194:w=252:h=4:color={borderHex}@0.8:t=fill",
-      fmt"drawtext=fontfile='{font}':text='{t1}':fontcolor={accentHex}:fontsize=36:x=(w-text_w)/2:y=38",
-      fmt"drawtext=fontfile='{font}':text='{t2}':fontcolor=white:fontsize=44:x=(w-text_w)/2:y=108",
-      fmt"drawtext=fontfile='{font}':text='{t3}':fontcolor={accentHex}:fontsize=32:x=(w-text_w)/2:y=218"
-    ].join(",")
-  let args = @[
-    "-y", "-v", "error",
-    "-f", "lavfi", "-i", fmt"color=c={bgHex}:s=288x288:d=1",
-    "-vf", vf,
-    "-frames:v", "1",
-    outPath
+const
+  LabFlaskArt = [
+    ".....OOOOOO.....",
+    ".....OLLLLOO....",
+    "......OSSO......",
+    "......OSSO......",
+    ".....OOSSOO.....",
+    "....OSSSSSSO....",
+    "...OSSSSSSSSO...",
+    "..OSSCCCCCCSSO..",
+    ".OSCCWWWWCCCCSO.",
+    ".OCCCWWCCCCCCCO.",
+    "OCCCCCCCWWCCCCCO",
+    "OCCCCCCCCCCCCCCO",
+    "OCCCMMMMMMCCCCCO",
+    ".OMMMMMMMMMMMMO.",
+    "..OOOOOOOOOOOO.."
   ]
-  let p = startProcess("ffmpeg", args = args, options = {poUsePath, poParentStreams})
-  if waitForExit(p) != 0:
-    quit("ffmpeg failed for " & outPath, 1)
-  close(p)
+
+  MiniRachaBadge = [
+    ".OO......OO.",
+    "OHHO....OHHO",
+    "OHPHO..OHPHO",
+    "OHHHHOOHHHHO",
+    "OHHHHHHHHHHO",
+    "OHSSSHHSSSHO",
+    "OGRRGRGRRGRO",
+    "OGRWGRGRWGRO",
+    ".OSSSSSSSSO.",
+    "..OSSPPSSO..",
+    "...OOOOOO..."
+  ]
+
+  MiniMonoBadge = [
+    ".OOOOOOOOOO.",
+    "OBBBBBBBBBBO",
+    "OBCCBBBBCCBO",
+    "OBCWCBBCWCBO",
+    "OBCCWBBWCCBO",
+    "OBCCWWWWCCBO",
+    "OBCCBBBBCCBO",
+    "OBCCBBBBCCBO",
+    "OBBBBBBBBBBO",
+    ".OOOOOOOOOO."
+  ]
+
+  PcTowerArt = [
+    ".OOOOOOOOO.",
+    "ODDDDDDDDDO",
+    "ODGGGGGGDDO",
+    "ODGLLLLGDDO",
+    "ODGGGGGGDDO",
+    "ODDDDDDDDDO",
+    "ODDDLLLDDDO",
+    "ODDLAAALDDO",
+    "ODDLAAALDDO",
+    "ODDDLLLDDDO",
+    "ODDDDDDDDDO",
+    "ODGGDDDAADO",
+    "ODDDDDDDDDO",
+    ".OOOOOOOOO."
+  ]
+
+  ServerRackArt = [
+    ".OOOOOOOOOO.",
+    "ODDDDDDDDDDO",
+    "ODWWWWWWAADO",
+    "ODGGGGGGGADO",
+    "ODDDDDDDDDDO",
+    "ODWWWWWWAADO",
+    "ODGGGGGGGADO",
+    "ODDDDDDDDDDO",
+    "ODWWWWWWAADO",
+    "ODGGGGGGGADO",
+    "ODDDDDDDDDDO",
+    ".OOOOOOOOOO."
+  ]
+
+type
+  ComfyStateStyle = object
+    suffix: string
+    theme: ButtonTheme
+    tag: string
+    led: Rgb
+    ledHi: Rgb
+    dimSprite: bool
+    slash: bool
+
+proc ownerPalette(isRacha, dim: bool): Table[char, Rgb] =
+  ## Build the pixel color palette for either the Racha cat-ears badge or Monofuel chip badge.
+  if isRacha:
+    if dim:
+      {
+        'O': OutlineCol,
+        'H': rgb(0x6e4d46),
+        'P': rgb(0x8a6d72),
+        'S': rgb(0x9a938d),
+        'G': rgb(0x704246),
+        'R': rgb(0x4b4c52),
+        'W': rgb(0x888a90)
+      }.toTable()
+    else:
+      {
+        'O': OutlineCol,
+        'H': rgb(0x9c3d28), # Auburn Miqo'te hair
+        'P': rgb(0xf09cb0), # Inner ear pink
+        'S': rgb(0xf6d4be), # Warm skin
+        'G': rgb(0xd93838), # Red glasses frame
+        'R': rgb(0x3a2434), # Dark ruby eyes
+        'W': rgb(0xffffff)  # Eye / lens highlight
+      }.toTable()
+  else:
+    if dim:
+      {
+        'O': OutlineCol,
+        'B': rgb(0x2a313c),
+        'C': rgb(0x5d6e7e),
+        'W': rgb(0x8a9aa8)
+      }.toTable()
+    else:
+      {
+        'O': OutlineCol,
+        'B': rgb(0x16243d), # Deep navy PCB
+        'C': rgb(0x38bdf8), # Bright cyan Monolab M
+        'W': rgb(0xdcf4ff)  # Glowing highlight
+      }.toTable()
+
+proc hostPalette(st: ComfyStateStyle): Table[char, Rgb] =
+  ## Build the state-tinted hardware palette for High-Steel tower or Azem server rack.
+  {
+    'O': OutlineCol,
+    'D': if st.dimSprite: rgb(0x202226) else: rgb(0x1b1e24),
+    'G': if st.dimSprite: rgb(0x52555c) else: rgb(0x747a86),
+    'W': if st.dimSprite: rgb(0x7c8088) else: rgb(0xd8e0ea),
+    'L': st.ledHi,
+    'A': st.led
+  }.toTable()
+
+proc renderMonolabMenu(outPath: string) =
+  ## Render the purple-framed Home key 9 Monolab submenu button.
+  var c = newButtonCanvas(ThemeMenu)
+  let pal = {
+    'O': OutlineCol,
+    'L': rgb(0xd8e6f2),
+    'S': rgb(0x9ab2c8),
+    'C': rgb(0x38bdf8),
+    'W': rgb(0xe8fbff),
+    'M': rgb(0xc084fc)
+  }.toTable()
+  c.drawSprite(LabFlaskArt, pal, scale = 2, centerY = 24, centerX = 36)
+  c.drawLabel(ThemeMenu, "MONOLAB", "MENU")
+  c.saveButtonPng(outPath)
+
+proc renderComfyToggle(outPath: string, isRacha, isAzem: bool, labelTop: string, st: ComfyStateStyle) =
+  ## Render one stateful ComfyUI toggle button pairing owner emblem and host hardware sprite.
+  var c = newButtonCanvas(st.theme)
+  let ownerArt = if isRacha: @MiniRachaBadge else: @MiniMonoBadge
+  let hostArt = if isAzem: @ServerRackArt else: @PcTowerArt
+  c.drawSprite(ownerArt, ownerPalette(isRacha, st.dimSprite), scale = 2, centerY = 24, centerX = 21)
+  c.drawSprite(hostArt, hostPalette(st), scale = 2, centerY = 24, centerX = 51)
+  if st.slash:
+    c.drawSlash(39, 36, 61, 10, OutlineCol, thickness = 3)
+    c.drawSlash(40, 35, 62, 11, rgb(0xffffff), thickness = 2)
+  c.drawLabel(st.theme, labelTop, st.tag)
+  c.saveButtonPng(outPath)
 
 proc main() =
-  let
-    font = findBoldFont()
-    dir = currentSourcePath().parentDir().parentDir() / "assets" / "monolab"
-  renderCard(font, dir / "menu.png", "#38bdf8", "#0b1220", "#7dd3fc", "COMFYUI", "MONOLAB", "LAB")
-  renderCard(font, dir / "back.png", "#64748b", "#0f172a", "#cbd5e1", "", "BACK", "MAIN")
+  ## Generate all 72x72 Knobby-styled Monolab submenu icons into assets/monolab/.
+  let dir = currentSourcePath().parentDir().parentDir() / "assets" / "monolab"
+  renderMonolabMenu(dir / "menu.png")
+
   const targets = [
-    (file: "racha-hs", top: "RACHA", mid: "HIGH-STL", port: ":8188"),
-    (file: "racha-azem", top: "RACHA", mid: "AZEM", port: ":8188"),
-    (file: "monofuel-hs", top: "MONO", mid: "HIGH-STL", port: ":8189"),
-    (file: "monofuel-azem", top: "MONO", mid: "AZEM", port: ":8189"),
+    (file: "racha-hs", isRacha: true, isAzem: false, top: "RACHA HS"),
+    (file: "racha-azem", isRacha: true, isAzem: true, top: "RACHA AZ"),
+    (file: "monofuel-hs", isRacha: false, isAzem: false, top: "MONO HS"),
+    (file: "monofuel-azem", isRacha: false, isAzem: true, top: "MONO AZ")
   ]
   const states = [
-    (suffix: "", border: "#475569", bg: "#0b0f17", accent: "#94a3b8", tag: "OFF"),
-    (suffix: "-running", border: "#f59e0b", bg: "#1c1304", accent: "#fde68a", tag: "WAIT"),
-    (suffix: "-ready", border: "#10b981", bg: "#061b14", accent: "#6ee7b7", tag: "ON"),
-    (suffix: "-unavailable", border: "#ef4444", bg: "#1d0707", accent: "#fca5a5", tag: "BLOCK"),
+    ComfyStateStyle(suffix: "", theme: ThemeSlate, tag: "OFF",
+      led: rgb(0x555860), ledHi: rgb(0x747880), dimSprite: true, slash: false),
+    ComfyStateStyle(suffix: "-running", theme: ThemeAmber, tag: "WAIT",
+      led: rgb(0xf59e0b), ledHi: rgb(0xffdf70), dimSprite: false, slash: false),
+    ComfyStateStyle(suffix: "-ready", theme: ThemeGreen, tag: "ON",
+      led: rgb(0x4ade80), ledHi: rgb(0xb6f8b0), dimSprite: false, slash: false),
+    ComfyStateStyle(suffix: "-unavailable", theme: ThemeRed, tag: "BLOCK",
+      led: rgb(0xef4444), ledHi: rgb(0xff9a8a), dimSprite: false, slash: true)
   ]
   for t in targets:
     for st in states:
-      let bot = if st.suffix == "": t.port & " " & st.tag else: t.port & " " & st.tag
-      renderCard(font, dir / (t.file & st.suffix & ".png"),
-        st.border, st.bg, st.accent, t.top, t.mid, bot)
-  echo "Generated Monolab Stream Deck icons in " & dir
+      renderComfyToggle(dir / (t.file & st.suffix & ".png"), t.isRacha, t.isAzem, t.top, st)
+  echo "Generated 72x72 pixel-art Monolab Stream Deck icons in " & dir
 
 when isMainModule:
   main()

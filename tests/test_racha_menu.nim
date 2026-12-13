@@ -39,10 +39,10 @@ suite "racha menu":
     check gardenBtn["action"]["kind"].getStr() == "rachaGarden"
     check gardenBtn["visual"]["states"]["running"].getStr() == art["racha/garden-running"]
     check buttonAt(updated, RachaMenuId, "deck", 6)["title"].getStr() == "Monk"
-    check buttonAt(updated, RachaMenuId, "deck", 15)["action"]["kind"].getStr() == "back"
+    check buttonAt(updated, RachaMenuId, "deck", 15)["action"]["kind"].getStr() == "none"
     # Second install is an exact no-op.
     check installRachaMenu(updated, art) == updated
-    # Existing menu missing the running pending state or key 4 Garden receives them additively.
+    # Existing menu with legacy Back button, missing pending state, or missing key 4 Garden is upgraded cleanly.
     var legacy = parseJson($updated)
     for menu in legacy["menus"]:
       if menu["id"].getStr() == RachaMenuId:
@@ -52,10 +52,22 @@ suite "racha menu":
             btn["visual"]["states"].delete("running")
           if btn["key"].getInt() != RachaGardenKey:
             filtered.add(btn)
+        filtered.add(%*{"key": 15, "title": "Back", "action": {"kind": "back"}})
         menu["deck"] = filtered
-    let backfilled = installRachaMenu(legacy, art)
+    var newArt = art
+    newArt["racha/menu"] = "assets/new-racha-menu.png"
+    newArt["racha/quip"] = "assets/new-racha-quip.png"
+    newArt["racha/outfit-monk"] = "assets/new-racha-monk.png"
+    let backfilled = installRachaMenu(legacy, newArt, refreshArtwork = true)
+    check buttonAt(backfilled, RachaMenuId, "deck", 15)["action"]["kind"].getStr() == "none"
+    check buttonAt(backfilled, "root", "deck", RachaRootKey)["visual"]["image"].getStr() ==
+      "assets/new-racha-menu.png"
+    check buttonAt(backfilled, RachaMenuId, "deck", 3)["visual"]["image"].getStr() ==
+      "assets/new-racha-quip.png"
+    check buttonAt(backfilled, RachaMenuId, "deck", 6)["visual"]["image"].getStr() ==
+      "assets/new-racha-monk.png"
     check buttonAt(backfilled, RachaMenuId, "deck", 2)["visual"]["states"]["running"].getStr() ==
-      art["racha/desktop-running"]
+      newArt["racha/desktop-running"]
     check buttonAt(backfilled, RachaMenuId, "deck", RachaGardenKey)["action"]["kind"].getStr() ==
       "rachaGarden"
 

@@ -53,6 +53,17 @@ suite "monolab menu installation":
     check buttonAt(installed, MonolabMenuId, "deck", 6)["action"]["kind"].getStr() == "hippoTurbo"
     check buttonAt(installed, MonolabMenuId, "deck", 7)["action"]["kind"].getStr() == "comfyMonofuelHighSteel"
     check buttonAt(installed, MonolabMenuId, "deck", 8)["action"]["kind"].getStr() == "comfyMonofuelAzem"
-    check buttonAt(installed, MonolabMenuId, "deck", 15)["action"]["kind"].getStr() == "back"
+    check buttonAt(installed, MonolabMenuId, "deck", 15)["action"]["kind"].getStr() == "none"
     # Idempotent re-run preserves existing config.
     check installMonolabMenu(installed, sampleArtwork()) == installed
+    # Existing menu with legacy Back key 15 has it removed and refreshes Home + toggle artwork.
+    var legacy = parseJson($installed)
+    for menu in legacy["menus"]:
+      if menu["id"].getStr() == MonolabMenuId:
+        menu["deck"].add(%*{"key": 15, "title": "Back", "action": {"kind": "back"}})
+    var updatedArt = sampleArtwork()
+    updatedArt["monolab/menu"] = "assets/new-monolab-menu.png"
+    let refreshed = installMonolabMenu(legacy, updatedArt, refreshArtwork = true)
+    check buttonAt(refreshed, MonolabMenuId, "deck", 15)["action"]["kind"].getStr() == "none"
+    check buttonAt(refreshed, "root", "deck", MonolabRootKey)["visual"]["image"].getStr() ==
+      "assets/new-monolab-menu.png"

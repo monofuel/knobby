@@ -9,7 +9,7 @@ const
   RachaRootKey* = 10
   RachaCtlPath = "/home/monofuel/.local/bin/racha-desktop-ctl"
   RachaStaticArtwork* = [
-    "racha/menu", "racha/back", "racha/quip",
+    "racha/menu", "racha/quip",
     "racha/outfit-monk", "racha/outfit-sage", "racha/outfit-sage-w",
     "racha/outfit-gather", "racha/outfit-small", "racha/outfit-next"
   ]
@@ -101,6 +101,15 @@ proc installRachaMenu*(source: JsonNode, artwork: Table[string, string],
   if not existing.isNil:
     if slot < 0 or root["deck"][slot]["action"] != action:
       raise newException(ValueError, "An unrelated Racha menu already exists.")
+    var filtered = newJArray()
+    for button in existing["deck"]:
+      if button{"action"}{"kind"}.getStr() != "back":
+        filtered.add(button)
+    existing["deck"] = filtered
+    if refreshArtwork:
+      let rootVisual = root["deck"][slot]{"visual"}
+      if not rootVisual.isNil and rootVisual.kind == JObject:
+        rootVisual["image"] = %artwork["racha/menu"]
     var gardenSlot = -1
     var hasGarden = false
     for index, button in existing["deck"].elems:
@@ -110,6 +119,17 @@ proc installRachaMenu*(source: JsonNode, artwork: Table[string, string],
       elif kind == "rachaGarden":
         hasGarden = true
         refreshStatefulButton(button, RachaGardenPrefix, artwork, refreshArtwork)
+      elif refreshArtwork and kind == "command":
+        let cmd = button{"action"}{"command"}.getStr()
+        let visual = button{"visual"}
+        if not visual.isNil and visual.kind == JObject:
+          if cmd == RachaCtlPath & " cmd quip":
+            visual["image"] = %artwork["racha/quip"]
+          else:
+            for outfit in RachaOutfitButtons:
+              if cmd == outfit.cmd:
+                visual["image"] = %artwork[outfit.art]
+                break
       if button{"key"}.getInt() == RachaGardenKey:
         gardenSlot = index
     if not hasGarden:
@@ -132,7 +152,6 @@ proc installRachaMenu*(source: JsonNode, artwork: Table[string, string],
     ]
     for outfit in RachaOutfitButtons:
       deck.add(staticFace(outfit.key, outfit.title, %*{"kind": "command", "command": outfit.cmd}, artwork[outfit.art]))
-    deck.add(staticFace(15, "Back", %*{"kind": "back"}, artwork["racha/back"]))
     result["menus"].add(%*{"id": RachaMenuId, "title": "Racha", "mixer": [], "deck": deck})
     let entry = staticFace(RachaRootKey, "Racha", action, artwork["racha/menu"])
     if slot < 0: root["deck"].add(entry)

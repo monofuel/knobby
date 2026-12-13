@@ -5,7 +5,7 @@ import
 const
   MonolabMenuId* = "monolab"
   MonolabRootKey* = 9
-  MonolabStaticArtwork* = ["monolab/menu", "monolab/back"]
+  MonolabStaticArtwork* = ["monolab/menu"]
   MonolabComfyControls* = [
     (key: 2, title: "Racha HS", kind: "comfyRachaHighSteel", prefix: "monolab/racha-hs"),
     (key: 3, title: "Racha Azem", kind: "comfyRachaAzem", prefix: "monolab/racha-azem"),
@@ -65,7 +65,15 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
   if not existing.isNil:
     if slot < 0 or root["deck"][slot]["action"] != action:
       raise newException(ValueError, "An unrelated Monolab menu already exists.")
+    var filtered = newJArray()
+    for button in existing["deck"]:
+      if button{"action"}{"kind"}.getStr() != "back":
+        filtered.add(button)
+    existing["deck"] = filtered
     if refreshArtwork:
+      let rootVisual = root["deck"][slot]{"visual"}
+      if not rootVisual.isNil and rootVisual.kind == JObject:
+        rootVisual["image"] = %artwork["monolab/menu"]
       for button in existing["deck"]:
         let kind = button{"action"}{"kind"}.getStr()
         for control in MonolabComfyControls:
@@ -91,7 +99,6 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
     if not existingTurbo.isNil:
       existingTurbo["key"] = %6
       deck.add(existingTurbo)
-    deck.add(staticFace(15, "Back", %*{"kind": "back"}, artwork["monolab/back"]))
     result["menus"].add(%*{"id": MonolabMenuId, "title": "Monolab", "mixer": [], "deck": deck})
     let entry = staticFace(MonolabRootKey, "Monolab", action, artwork["monolab/menu"])
     if slot < 0: root["deck"].add(entry)
