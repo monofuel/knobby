@@ -25,15 +25,15 @@ const
 
   MiniRachaBadge = [
     ".OO......OO.",
-    "OHHO....OHHO",
-    "OHPHO..OHPHO",
-    "OHHHHOOHHHHO",
-    "OHHHHHHHHHHO",
-    "OHSSSHHSSSHO",
-    "OGRRGRGRRGRO",
-    "OGRWGRGRWGRO",
-    ".OSSSSSSSSO.",
-    "..OSSPPSSO..",
+    "OCLO....OLCO",
+    "OCPLO..OLPCO",
+    "OCCCCOOCCCCO",
+    "OCCCCCCCCCCO",
+    "OCCWOCCWOCCO",
+    "OCCEOCCEOCCO",
+    "OCMMCNNCMMCO",
+    ".OCMMMMMMCO.",
+    "..OCCCCCCO..",
     "...OOOOOO..."
   ]
 
@@ -93,27 +93,29 @@ type
     slash: bool
 
 proc ownerPalette(isRacha, dim: bool): Table[char, Rgb] =
-  ## Build the pixel color palette for either the Racha cat-ears badge or Monofuel chip badge.
+  ## Build the pixel color palette for either the Racha cat badge or Monofuel chip badge.
   if isRacha:
     if dim:
       {
         'O': OutlineCol,
-        'H': rgb(0x6e4d46),
-        'P': rgb(0x8a6d72),
-        'S': rgb(0x9a938d),
-        'G': rgb(0x704246),
-        'R': rgb(0x4b4c52),
-        'W': rgb(0x888a90)
+        'C': rgb(0x61504c),
+        'L': rgb(0x7c6a64),
+        'P': rgb(0x846c72),
+        'M': rgb(0x8e8884),
+        'N': rgb(0x886870),
+        'E': rgb(0x7e725c),
+        'W': rgb(0x9a9ea4)
       }.toTable()
     else:
       {
         'O': OutlineCol,
-        'H': rgb(0x9c3d28), # Auburn Miqo'te hair
-        'P': rgb(0xf09cb0), # Inner ear pink
-        'S': rgb(0xf6d4be), # Warm skin
-        'G': rgb(0xd93838), # Red glasses frame
-        'R': rgb(0x3a2434), # Dark ruby eyes
-        'W': rgb(0xffffff)  # Eye / lens highlight
+        'C': rgb(0xb3482b), # Warm auburn cat fur
+        'L': rgb(0xd96b42), # Ear highlight
+        'P': rgb(0xf59eb4), # Inner ear pink
+        'M': rgb(0xfae2cc), # Cream muzzle
+        'N': rgb(0xf07894), # Pink nose
+        'E': rgb(0xf5b82e), # Golden cat eyes
+        'W': rgb(0xffffff)  # Eye shine
       }.toTable()
   else:
     if dim:

@@ -5,23 +5,20 @@ import
   ./pixel_button
 
 const
-  RachaPortraitArt = [
-    "..OO........OO..",
-    ".OHLO......OLHO.",
-    ".OHPLO....OLPHO.",
-    ".OHHHHOOOOHHHHO.",
-    ".OHHLLHHHHLLHHO.",
-    "OHHHHHHHHHHHHHHO",
-    "OHHSHHHHHHHHSHHO",
-    "OHSSSHHSSHHSSSHO",
-    "OGGGGGGGGGGGGGGO",
-    "OGWRRGGSSGGRRWGO",
-    "OHGGGGSSSSGGGGHO",
-    ".OHSSSSSSSSSSHO.",
-    "..OOSSSMMMSSOO..",
-    "..OKKOCCCCOKKO..",
-    ".OKKKKOOOOOKKKO.",
-    ".OOOOOOOOOOOOOO."
+  RachaCatArt = [
+    "...OO..........OO...",
+    "..OCLO........OLCO..",
+    "..OCPLO......OLPCO..",
+    "..OCPLCOOOOOOCLPCO..",
+    "..OCCCLCCDDCCLCCCO..",
+    "..OCCCCCCCCCCCCCCO..",
+    "..OCCCWOCCCCWOCCCO..",
+    "..OCCCEOCCCCEOCCCO..",
+    "WWOCMMMMMNNMMMMMCOWW",
+    "..OCMMMMMOOMMMMMCO..",
+    "WW.OCMMOMMMOMMMCO.WW",
+    "....OCCCCCCCCCCO....",
+    ".....OOOOOOOOOO....."
   ]
 
   GardenSceneArt = [
@@ -154,49 +151,43 @@ type
     slash: bool
     check: bool
 
-proc rachaPalette(dim, warm: bool): Table[char, Rgb] =
-  ## Build the pixel palette for Racha's Miqo'te portrait in full color, amber pending, or dimmed off state.
+proc rachaCatPalette(dim, warm: bool): Table[char, Rgb] =
+  ## Build the pixel palette for Racha's auburn cat icon in full color, amber pending, or dimmed off state.
   if dim:
     {
       'O': OutlineCol,
-      'H': rgb(0x5b4a48),
-      'L': rgb(0x756462),
-      'P': rgb(0x78656a),
-      'S': rgb(0x8d8884),
-      'G': rgb(0x6c4b4e),
-      'R': rgb(0x3a3b42),
-      'W': rgb(0x96989e),
-      'M': rgb(0x6e6062),
-      'K': rgb(0x454656),
-      'C': rgb(0x5b7078)
+      'C': rgb(0x61504c),
+      'L': rgb(0x7c6a64),
+      'D': rgb(0x463936),
+      'P': rgb(0x846c72),
+      'M': rgb(0x8e8884),
+      'N': rgb(0x886870),
+      'E': rgb(0x7e725c),
+      'W': rgb(0x9a9ea4)
     }.toTable()
   elif warm:
     {
       'O': OutlineCol,
-      'H': rgb(0xb8522e),
-      'L': rgb(0xe6884c),
-      'P': rgb(0xffb4a2),
-      'S': rgb(0xffe0c2),
-      'G': rgb(0xe84838),
-      'R': rgb(0x4a2424),
-      'W': rgb(0xfffbe0),
-      'M': rgb(0xe88a78),
-      'K': rgb(0x6b4aa8),
-      'C': rgb(0xffd36a)
+      'C': rgb(0xc85a30),
+      'L': rgb(0xf08c50),
+      'D': rgb(0x8c3518),
+      'P': rgb(0xffb4a8),
+      'M': rgb(0xffe6cc),
+      'N': rgb(0xff9494),
+      'E': rgb(0xffd84d),
+      'W': rgb(0xfffbe6)
     }.toTable()
   else:
     {
       'O': OutlineCol,
-      'H': rgb(0x9c3d28), # Auburn hair
-      'L': rgb(0xc95f3c), # Hair highlight
-      'P': rgb(0xf4a4b8), # Cat ear inner pink
-      'S': rgb(0xf8d7c0), # Skin
-      'G': rgb(0xd93838), # Red glasses
-      'R': rgb(0x4a2028), # Dark ruby eyes
-      'W': rgb(0xffffff), # Lens / eye shine
-      'M': rgb(0xd97d78), # Smile
-      'K': rgb(0x483888), # Indigo kimono
-      'C': rgb(0x38d8e8)  # Choker crystal
+      'C': rgb(0xb3482b), # Warm auburn cat fur
+      'L': rgb(0xd96b42), # Ear & forehead highlight
+      'D': rgb(0x7a2c1a), # Subtle tabby stripe
+      'P': rgb(0xf59eb4), # Soft pink inner ear
+      'M': rgb(0xfae2cc), # Cream cheeks & muzzle
+      'N': rgb(0xf07894), # Cute pink nose
+      'E': rgb(0xf5b82e), # Bright golden-amber cat eyes
+      'W': rgb(0xffffff)  # Eye shine & crisp whiskers
     }.toTable()
 
 proc gardenPalette(st: ToggleStyle): Table[char, Rgb] =
@@ -244,14 +235,14 @@ proc gardenPalette(st: ToggleStyle): Table[char, Rgb] =
 proc renderRachaMenu(outPath: string) =
   ## Render the purple-framed Home key 10 Racha submenu button.
   var c = newButtonCanvas(ThemeMenu)
-  c.drawSprite(RachaPortraitArt, rachaPalette(dim = false, warm = false), scale = 2, centerY = 24, centerX = 36)
+  c.drawSprite(RachaCatArt, rachaCatPalette(dim = false, warm = false), scale = 2, centerY = 24, centerX = 36)
   c.drawLabel(ThemeMenu, "RACHA", "MENU")
   c.saveButtonPng(outPath)
 
 proc renderMateToggle(outPath: string, st: ToggleStyle) =
   ## Render one stateful Racha Desktop Mate toggle face.
   var c = newButtonCanvas(st.theme)
-  c.drawSprite(RachaPortraitArt, rachaPalette(st.dimSprite, st.warmTint), scale = 2, centerY = 24, centerX = 36)
+  c.drawSprite(RachaCatArt, rachaCatPalette(st.dimSprite, st.warmTint), scale = 2, centerY = 24, centerX = 36)
   if st.check:
     # Subtle green active check mark in lower-right corner of the icon panel (like setup-minecraft-active).
     let chk = rgb(0xb6f08e)
