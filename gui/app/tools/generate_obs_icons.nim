@@ -1104,11 +1104,17 @@ proc generateGamesIcons() =
       "...#hhhrrrrd#...", "..#hhhhrrrddd#..", ".#hhhhrrrrdddd#.", ".#hhhrrrrrdddd#.",
       "..#hhrrrrdddd#..", "...#hrrrddd#....", "....#rrddd#.....", ".....#rdd#......",
       "......#d#.......", ".......#........", "................", "................"]
+    GrassBlock = @[
+      "................", ".......hh.......", ".....hhhhhh.....", "...hhhhhhhhhh...",
+      ".hhhhhhhhhhhhhh.", ".drrhhhhhhhhrrd.", ".drrrrhhhhrrrrd.", ".drrrrrrrrrrrrd.",
+      ".drrdrrrrrrdrrd.", ".drrrrdrrdrrrrd.", "..drrrrrrrrrrd..", "....drrrrrrd....",
+      "......drrd......", ".......dd.......", "................", "................"]
   createDir(Directory)
   let entries = [
     ("menu", @["GAMES"], PurpleTone, Controller, palette("#152137", "#7884c4", "#e3e8ff", "#3b416b")),
     ("ffxiv", @["FFXIV"], GreenTone, Crystal, palette("#122634", "#58b9de", "#b8eeff", "#286f9f")),
     ("mono-retro", @["MONO", "RETRO"], GreenTone, Controller, palette("#332613", "#d5a75b", "#fff1c4", "#7b5131")),
+    ("minecraft", @["MINE", "CRAFT"], GreenTone, GrassBlock, palette("#342819", "#a26943", "#8ed15e", "#644129")),
     ("back", @["BACK"], PurpleTone, BackSprite, palette("#1c2034", "#c8bdff", "#eee8ff", "#7564b5"))]
   for (name, label, tone, sprite, colors) in entries:
     for row in sprite: doAssert row.len == 16, name & " sprite has an invalid row."

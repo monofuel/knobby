@@ -56,7 +56,7 @@ suite "Games menu":
     before["menus"][^1]["deck"][3]["action"]["command"] = %"custom-command"
     expect ValueError: discard refreshDecompboundArtwork(before, "assets/new.png")
 
-  test "adds only Home7 and three editable launch actions with normal navigation":
+  test "adds only Home7 and four editable launch actions with normal navigation":
     let before = fixture()
     let after = installGamesMenu(before, artwork())
     let expected = parseJson($before)
@@ -67,6 +67,8 @@ suite "Games menu":
     check buttonAt(after, GamesMenuId, "deck", 2)["action"] == %*{"kind": "ffxiv"}
     check buttonAt(after, GamesMenuId, "deck", 3)["action"]["command"].getStr() == decompboundCommand()
     check buttonAt(after, GamesMenuId, "deck", 4)["action"]["command"].getStr() == monoRetroCommand()
+    check buttonAt(after, GamesMenuId, "deck", MinecraftKey)["action"]["command"].getStr() ==
+      minecraftCommand()
     check buttonAt(after, GamesMenuId, "deck", 15)["action"] == %*{"kind": "back"}
     let edited = parseJson($after)
     edited["menus"][^1]["deck"][2]["title"] = %"My game title"
@@ -74,6 +76,23 @@ suite "Games menu":
     var occupied = fixture()
     occupied["menus"][0]["deck"].add(%*{"key": 7, "action": {"kind": "command", "command": "keep-me"}})
     expect ValueError: discard installGamesMenu(occupied, artwork())
+
+  test "adds Minecraft to an installed Games menu and preserves existing controls":
+    let before = installGamesMenu(fixture(), artwork())
+    let deck = before["menus"][^1]["deck"]
+    check deck[^1]["key"].getInt() == MinecraftKey
+    deck.elems.setLen(deck.len - 1)
+    deck.add(%*{"key": 6, "title": "EVE Frontier",
+      "action": {"kind": "command", "command": "preserved-eve-launcher"}})
+    let updated = installGamesMenu(before, artwork())
+    let expected = parseJson($before)
+    expected["menus"][^1]["deck"].add(buttonAt(updated, GamesMenuId, "deck", MinecraftKey))
+    check updated == expected
+    let moved = parseJson($updated)
+    moved["menus"][^1]["deck"][^1]["key"] = %8
+    check installGamesMenu(moved, artwork()) == moved
+    deck.add(%*{"key": MinecraftKey, "action": {"kind": "command", "command": "custom-launcher"}})
+    expect ValueError: discard installGamesMenu(before, artwork())
 
   test "navigation captures the intended actions and Back preserves the independent MIDI page":
     let directory = createTempDir("knobby-games-menu-", "")
@@ -94,11 +113,13 @@ suite "Games menu":
     press(7)
     check buttonRuntimeStatus()["deckMenu"].getStr() == GamesMenuId
     for key in 2..4: press(key)
+    press(MinecraftKey)
     let captured = takeButtonActions()
-    check captured.len == 3
+    check captured.len == 4
     check captured[0]["action"]["kind"].getStr() == "ffxiv"
     check captured[1]["action"]["command"].getStr() == decompboundCommand()
     check captured[2]["action"]["command"].getStr() == monoRetroCommand()
+    check captured[3]["action"]["command"].getStr() == minecraftCommand()
     press(5)
     press(5)
     check takeButtonActions().len == 0
@@ -121,6 +142,7 @@ suite "Games menu":
       directory = createTempDir("knobby-games-launch-", "")
       project = directory / "project ' with spaces"
       nativeMenu = directory / "native ' menu"
+      prism = directory / "prism ' wrapper"
       oldPath = getEnv("PATH")
       oldCapture = getEnv("KNOBBY_GAMES_CAPTURE")
       oldSentinel = getEnv("KNOBBY_GAMES_SENTINEL")
@@ -134,6 +156,7 @@ suite "Games menu":
     let capture = "printf '%s\\n' \"$PWD\" \"$KNOBBY_GAMES_SENTINEL\" \"$@\" > \"$KNOBBY_GAMES_CAPTURE\"\n"
     writeHelper(directory / "nix", capture)
     writeHelper(nativeMenu, capture)
+    writeHelper(prism, capture)
     putEnv("PATH", directory)
     putEnv("KNOBBY_GAMES_CAPTURE", directory / "captured")
     putEnv("KNOBBY_GAMES_SENTINEL", "preserved")
@@ -146,3 +169,6 @@ suite "Games menu":
     doAssert nativeCommand == "exec " & quoteShell(nativeMenu)
     executeButtonAction(%*{"kind": "command", "command": nativeCommand})
     check readFile(directory / "captured").strip().splitLines() == @[getCurrentDir(), "preserved"]
+    executeButtonAction(%*{"kind": "command", "command": minecraftCommand(prism)})
+    check readFile(directory / "captured").strip().splitLines() ==
+      @[getCurrentDir(), "preserved", "--launch", "wayfolk"]

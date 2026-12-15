@@ -1,12 +1,13 @@
 # Games
 
-Home key **7** opens **Games**. The page has three launch buttons:
+Home key **7** opens **Games**.
 
 | Key | Button | Destination |
 | --- | --- | --- |
 | 2 | FFXIV | The existing FFXIV action: focus the running game or use its repaired regular Steam shortcut. |
 | 3 | Decompbound | Run `make libretro-viewport-play` in `/home/monofuel/Documents/Projects/Sygnosphere/decompbound`, inside that project's `nix develop` environment. |
 | 4 | Mono Retro | Run the installed desktop launcher, `/home/monofuel/bin/mono-retro`, with its existing library and configuration. |
+| 7 | Minecraft | Launch the Wayfolk instance through `~/bin/prism --launch wayfolk`, using the pinned Prism Nix launcher and its X11 compositor bypass. |
 
 Home remains on key **1**, Menu on **5**, and Back on **15**. Opening Games
 does not start an application. These are normal editable button actions;

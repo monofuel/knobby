@@ -5,9 +5,13 @@ import
 const
   GamesMenuId* = "games"
   GamesRootKey* = 7
-  GamesArtwork* = ["games/menu", "games/ffxiv", "games/decompbound", "games/mono-retro", "games/back"]
+  MinecraftKey* = 7
+  MinecraftArtwork* = "games/minecraft"
+  GamesArtwork* = ["games/menu", "games/ffxiv", "games/decompbound", "games/mono-retro",
+    "games/back", MinecraftArtwork]
   DecompboundDirectory* = "/home/monofuel/Documents/Projects/Sygnosphere/decompbound"
   MonoRetroLauncher* = "/home/monofuel/bin/mono-retro"
+  PrismLauncher* = "/home/monofuel/bin/prism"
 
 proc decompboundCommand*(directory = DecompboundDirectory): string =
   ## Run the requested viewport target in its own supported development environment.
@@ -17,10 +21,29 @@ proc monoRetroCommand*(launcher = MonoRetroLauncher): string =
   ## Reuse the installed native desktop wrapper and its configured library and player.
   "exec " & quoteShell(launcher)
 
+proc minecraftCommand*(launcher = PrismLauncher): string =
+  ## Launch the established Wayfolk instance through the pinned Prism Nix wrapper.
+  "exec " & quoteShell(launcher) & " --launch wayfolk"
+
 proc gamesFace(key: int, title: string, action: JsonNode, image: string): JsonNode =
   ## Build an ordinary editable key with a labeled native-pixel image.
   %*{"key": key, "title": title, "action": action,
     "visual": {"image": image, "showTitle": false}}
+
+proc addMinecraftButton(deck: JsonNode, image: string) =
+  ## Add the standard launcher once and preserve existing custom controls.
+  let action = %*{"kind": "command", "command": minecraftCommand()}
+  for button in deck:
+    if button["action"] == action: return
+
+  let entry = gamesFace(MinecraftKey, "Minecraft", action, image)
+  for index, button in deck.elems:
+    if button["key"].getInt() == MinecraftKey:
+      if button["action"]{"kind"}.getStr() != "none":
+        raise newException(ValueError, "Games key 7 is occupied by another action.")
+      deck.elems[index] = entry
+      return
+  deck.add(entry)
 
 proc refreshDecompboundArtwork*(source: JsonNode, imagePath: string): JsonNode =
   ## Replace only the image of the unique standard Decompbound action, preserving editor changes.
@@ -62,13 +85,15 @@ proc installGamesMenu*(source: JsonNode, artwork: Table[string, string]): JsonNo
     if home["action"] != %*{"kind": "menu", "menu": result["root"], "target": "deck"} or
         toggle["action"]{"kind"}.getStr() != "deckMenu":
       raise newException(ValueError, "Games requires the existing Home1/Menu5 navigation.")
-    result["menus"].add(%*{"id": GamesMenuId, "title": "Games", "mixer": [], "deck": [
+    existing = %*{"id": GamesMenuId, "title": "Games", "mixer": [], "deck": [
       home, toggle,
       gamesFace(2, "FFXIV", %*{"kind": "ffxiv"}, artwork["games/ffxiv"]),
       gamesFace(3, "Decompbound", %*{"kind": "command", "command": decompboundCommand()}, artwork["games/decompbound"]),
       gamesFace(4, "Mono Retro", %*{"kind": "command", "command": monoRetroCommand()}, artwork["games/mono-retro"]),
-      gamesFace(15, "Back", %*{"kind": "back"}, artwork["games/back"]) ]})
+      gamesFace(15, "Back", %*{"kind": "back"}, artwork["games/back"])]}
+    result["menus"].add(existing)
     let entry = gamesFace(GamesRootKey, "Games", action, artwork["games/menu"])
     if slot < 0: root["deck"].add(entry)
     else: root["deck"].elems[slot] = entry
+  addMinecraftButton(existing["deck"], artwork[MinecraftArtwork])
   validateButtonConfig(result)
