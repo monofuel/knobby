@@ -206,6 +206,13 @@ suite "control visual selection":
     check reconcilePending(ptStopping, 5000, 2000, true) == (ptNone, 0'i64)
     check reconcilePending(ptStarting, 5000, 5000, false) == (ptNone, 0'i64)
 
+  test "a press after returning to a sleeping ComfyUI page shows pending immediately":
+    let now = ControlStaleMs.int64 + 100
+    let instance = ComfyInstanceObservation(observed: true, observedMs: 1,
+      pending: ptStarting, pendingUntilMs: now + 1000)
+    check comfyInstanceStatus(instance, now)["state"].getStr() == "running"
+    check comfyInstanceStatus(instance, now + 1000)["state"].getStr() != "running"
+
   test "shared publish reconciles ComfyUI and Racha Desktop pending transitions":
     publishComfyObservation(ComfyObservation(
       rachaHighSteel: ComfyInstanceObservation(observed: true, running: true, ready: true),

@@ -1,5 +1,5 @@
 import
-  std/[json, locks, os, osproc, streams, strformat, strutils, tables],
+  std/[atomics, json, locks, os, osproc, streams, strformat, strutils, tables],
   ./[audio_outputs, bindings, common, controls_state, discord_calls, discord_worker,
     midi_events, obs_worker, overlay_activation, overlay_state, runtime]
 
@@ -27,6 +27,7 @@ var
   rememberedPercents: array[4, int]
   rememberedKnown: array[4, bool]
   streamWatcherThread: Thread[void]
+  audioChanged*: Atomic[bool]
 
 initLock(volumeLock)
 
@@ -98,6 +99,8 @@ proc watchForNewStreams() {.thread.} =
     let subscriber = spawnCommand("pactl", @["subscribe"])
     var line: string
     while subscriber.outputStream.readLine(line):
+      if " on sink" in line or " on source " in line or " on server " in line:
+        audioChanged.store(true)
       if isNewSinkInputEvent(line):
         sleep(NewStreamSettleMs)
         try:
@@ -264,12 +267,8 @@ proc isHighSteelVrRunning*(): bool {.gcsafe.} =
       let pidName = entry.lastPathPart
       if pidName.len == 0 or not allCharsInSet(pidName, Digits):
         continue
-      let commPath = entry / "comm"
-      if not fileExists(commPath):
-        continue
+      if not isVrProcessName(processName(entry)): continue
       try:
-        if not isVrProcessName(readFile(commPath)):
-          continue
         let cmdPath = entry / "cmdline"
         if fileExists(cmdPath) and readFile(cmdPath).len > 0:
           return true

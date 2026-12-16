@@ -181,6 +181,14 @@ proc markComfyPending*(action: string, pending: PendingTransition,
         target[].pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
         target[].updatedMs = nowWall
 
+proc comfyPending*(): bool {.gcsafe.} =
+  ## Keep observing a pending toggle even after leaving its page.
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      return comfyShared.rachaHighSteel.pending != ptNone or
+        comfyShared.monofuelHighSteel.pending != ptNone or
+        comfyShared.rachaAzem.pending != ptNone or comfyShared.monofuelAzem.pending != ptNone
+
 proc comfyCachedRunning*(action: string): bool {.gcsafe.} =
   ## Report whether the last polled observation saw the given ComfyUI instance running or ready.
   {.cast(gcsafe).}:
@@ -445,12 +453,12 @@ proc comfyInstanceStatus*(inst: ComfyInstanceObservation, nowMs: int64): JsonNod
     error = "Waiting for ComfyUI status"
   elif inst.error.len > 0:
     state = UnavailableControlState
-  elif not isFreshControl(inst.observedMs, nowMs):
-    error = "ComfyUI status is stale"
   elif inst.pending != ptNone and nowMs < inst.pendingUntilMs:
     state = "running"
     stopping = inst.pending == ptStopping
     error = ""
+  elif not isFreshControl(inst.observedMs, nowMs):
+    error = "ComfyUI status is stale"
   elif inst.ready:
     state = ReadyState
     error = ""

@@ -441,6 +441,13 @@ proc takeButtonActions*(): seq[JsonNode] =
       "menu": action.menu, "revision": action.revision, "title": action.title,
       "action": actionJson(action.action)})
 
+proc deckShows*(actions: set[ConfigActionKind]): bool =
+  ## Check the configured actions on the current page without serializing a snapshot.
+  withState:
+    if state.initialized:
+      for button in menuButtons(state.active.buttons, state.menus[DeckDevice]).deck:
+        if button.action.kind in actions: return true
+
 proc deckKeyMenus(current: RuntimeState): JsonNode =
   ## Name the menu each Deck key of the effective page comes from, drawer row first.
   result = newJArray()

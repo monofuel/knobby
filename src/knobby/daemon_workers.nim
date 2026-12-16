@@ -23,6 +23,7 @@ const
   HeartbeatMs = 1000
   RetryMs = 1000
   CachePollMs = 100
+  AudioRefreshMs = 2500
 
 var
   actionLock: Lock
@@ -30,6 +31,7 @@ var
   actionThread, faderThread, deckThread, audioThread, turboThread, comfyThread, stateThread: Thread[void]
   persistenceThread: Thread[FaderPositions]
   persistenceStopping: Atomic[bool]
+  viewerListening: Atomic[bool]
 
 initLock(actionLock)
 
@@ -175,12 +177,32 @@ proc runAudio() {.thread.} =
     except IOError:
       present = false
     setMousepadPresence(present)
-    for _ in 0..<RetryMs div WorkerPollMs:
+    for tick in 1..AudioRefreshMs div CachePollMs:
       if shouldStop(): break
-      sleep(WorkerPollMs)
+      sleep(CachePollMs)
+      if tick * CachePollMs >= HeartbeatMs and audioChanged.exchange(false): break
 
 const
+  ContainerRefreshMs = 1500
+  ComfyActions = {ComfyRachaHighSteelAction, ComfyRachaAzemAction,
+    ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction}
   HippoLeapHealthUrl = "http://127.0.0.1:1235/health"
+
+var
+  containerLock: Lock
+  nextContainerRead: int64
+  cachedContainers: tuple[racha, personal: bool]
+
+initLock(containerLock)
+
+proc localContainers(): tuple[racha, personal: bool] =
+  ## Share one Docker listing between status workers. Button presses still check live state.
+  withLock containerLock:
+    if monotonicMs() >= nextContainerRead:
+      let names = runAudioCommand("docker", @["ps", "--format", "{{.Names}}"]).splitLines()
+      cachedContainers = (RachaComfyContainer in names, MonofuelComfyContainer in names)
+      nextContainerRead = monotonicMs() + ContainerRefreshMs
+    result = cachedContainers
 
 proc runHippoTurbo() {.thread.} =
   ## Observe high-steel HippoLeap systemd and /health readiness independently of audio and input.
@@ -199,7 +221,8 @@ proc runHippoTurbo() {.thread.} =
         var isDraining = isDeactivating
         if not isActive and not isActivating:
           vrAutoStopTriggered = false
-        let vrRunning = isHighSteelVrRunning()
+        let visible = viewerListening.load() or deckShows({HippoTurboAction})
+        let vrRunning = (isActive or isActivating or visible) and isHighSteelVrRunning()
         if shouldAutoStopHippoTurboForVr(vrRunning, isActive, isActivating, isDraining, vrAutoStopTriggered):
           vrAutoStopTriggered = true
           stopHippoTurbo("VR detected on high-steel")
@@ -215,7 +238,10 @@ proc runHippoTurbo() {.thread.} =
                 isDraining = true
             except CatchableError:
               discard
-        let blockedByComfy = not (isActive or isActivating or isDraining) and isHighSteelComfyRunning()
+        var blockedByComfy = false
+        if visible and not (isActive or isActivating or isDraining):
+          let containers = localContainers()
+          blockedByComfy = containers.racha or containers.personal
         let blockedByVr = not (isActive or isActivating or isDraining) and vrRunning
         publishHippoTurboObservation(isActive, isActivating, isReady, isDraining,
           blockedByComfy = blockedByComfy, blockedByVr = blockedByVr)
@@ -250,9 +276,11 @@ proc runComfy() {.thread.} =
   ## Observe Racha (:8188) and Monofuel (:8189) ComfyUI instances.
   while not shouldStop():
     try:
+      if not viewerListening.load() and not deckShows(ComfyActions) and not comfyPending():
+        sleep(CachePollMs)
+        continue
       let turboActive = isHighSteelTurboActive()
-      let rachaHsRunning = isLocalDockerRunning(RachaComfyContainer)
-      let monoHsRunning = isLocalDockerRunning(MonofuelComfyContainer)
+      let (rachaHsRunning, monoHsRunning) = localContainers()
       let monoUnlocked = isMonofuelGocryptfsUnlocked()
       let obs = ComfyObservation(
         rachaHighSteel: ComfyInstanceObservation(
@@ -280,18 +308,18 @@ proc runComfy() {.thread.} =
 
 proc serveState*(server: LocalServer) =
   ## Service subscribers without blocking action workers or retaining update history.
+  defer: viewerListening.store(false)
   var
     previous = ""
     lastSent = 0'i64
   while not shouldStop():
     publishRachaDesktopObservation(running = isRachaDesktopRunning())
     publishRachaGardenObservation(running = isRachaGardenRunning())
-    let snapshot = readKnobbyState()
-    let message = %*{"version": ProtocolVersion, "type": "state", "state": encodeState(snapshot)}
+    var newSubscriber = false
     for request in server.pollRequests():
       if request.message{"type"}.getStr() == "subscribe":
         request.peer.subscribed = true
-        request.peer.queueMessage(message)
+        newSubscriber = true
       elif request.message{"type"}.getStr().startsWith("config."):
         request.peer.queueMessage(processConfigRequest(request.message))
       elif request.message{"type"}.getStr() == DeckNavigationRequest:
@@ -308,13 +336,18 @@ proc serveState*(server: LocalServer) =
           request.peer.queueMessage(%*{"version": ProtocolVersion, "type": "result",
             "ok": false, "error": getCurrentExceptionMsg()})
       else: request.peer.close()
-    var comparable = snapshot
-    comparable.updatedMs = 0
-    let content = $encodeState(comparable)
-    if content != previous or monotonicMs() - lastSent >= HeartbeatMs:
-      server.broadcast(message)
-      previous = content
-      lastSent = monotonicMs()
+    let listening = server.hasSubscribers()
+    viewerListening.store(listening)
+    if listening:
+      let snapshot = readKnobbyState()
+      let encoded = encodeState(snapshot)
+      encoded["updatedMs"] = %0
+      let content = $encoded
+      if newSubscriber or content != previous or monotonicMs() - lastSent >= HeartbeatMs:
+        encoded["updatedMs"] = %snapshot.updatedMs
+        server.broadcast(%*{"version": ProtocolVersion, "type": "state", "state": encoded})
+        previous = content
+        lastSent = monotonicMs()
     sleep(StateIntervalMs)
 
 proc runStateServer() {.thread.} =

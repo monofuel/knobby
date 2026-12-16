@@ -1,6 +1,6 @@
 import
   std/[json, locks, os, strutils, times],
-  ./[controls_state, discord_rpc, runtime]
+  ./[common, controls_state, discord_rpc, runtime]
 
 type
   DiscordCommand* = enum
@@ -93,11 +93,7 @@ proc discordProcessRunning*(): bool =
   for kind, path in walkDir("/proc"):
     let name = path.extractFilename()
     if kind == pcDir and name.len > 0 and name.allCharsInSet(Digits):
-      try:
-        if readFile(path / "comm").isDiscordProcessName(): return true
-      except IOError, OSError:
-        # Processes routinely exit between listing /proc and reading comm.
-        discard
+      if processName(path).isDiscordProcessName(): return true
 
 proc discordWindowId*(windowList: string): string =
   ## Return the first window from `wmctrl -lx` whose WM_CLASS class is exactly discord.

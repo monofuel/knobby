@@ -195,6 +195,11 @@ proc pollRequests*(server: LocalServer): seq[Request] =
       live.add(peer)
   server.peers = move(live)
 
+proc hasSubscribers*(server: LocalServer): bool =
+  ## Skip preparing viewer updates when no client is listening.
+  for peer in server.peers:
+    if peer.subscribed and not peer.closed: return true
+
 proc broadcast*(server: LocalServer, message: JsonNode) =
   ## Update subscribed clients without accumulating historical state frames.
   for peer in server.peers:

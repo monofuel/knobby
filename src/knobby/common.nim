@@ -11,6 +11,19 @@ const
 var spawnLock: Lock
 initLock(spawnLock)
 
+proc processName*(directory: string): string =
+  ## Read Linux comm in one short read without seeking or sizing thousands of proc files.
+  const CommBytes = 16
+  let fd = posix.open((directory / "comm").cstring, O_RDONLY or O_CLOEXEC)
+  if fd < 0: return ""
+  defer: discard posix.close(fd)
+  var buffer: array[CommBytes, char]
+  let count = posix.read(fd, addr buffer[0], buffer.len)
+  if count > 0:
+    result = newString(count)
+    copyMem(addr result[0], addr buffer[0], count)
+    if result[^1] == '\n': result.setLen(count - 1)
+
 proc knobbyFontPath*(): string =
   ## Locate the same bundled font in an installed package or development checkout.
   for candidate in [getAppDir() / "../share/knobby/DejaVuSans.ttf", DevelopmentFont]:

@@ -65,14 +65,10 @@ proc processRunning(names: openArray[string]): bool {.gcsafe.} =
   ## Check /proc for a process whose kernel name matches one of names.
   for kind, path in walkDir("/proc"):
     if kind == pcDir and path.lastPathPart.allCharsInSet(Digits):
-      try:
-        let comm = readFile(path / "comm").strip()
-        for name in names:
-          if comm == name[0 ..< min(name.len, ProcessNameBytes)]:
-            return true
-      except IOError:
-        # Processes may exit between listing and reading.
-        discard
+      let comm = processName(path)
+      for name in names:
+        if comm == name[0 ..< min(name.len, ProcessNameBytes)]:
+          return true
 
 proc obsRunning(): bool {.gcsafe.} =
   ## Check /proc for a running OBS process, independent of its WebSocket.

@@ -528,7 +528,7 @@ proc replaceObsState(bridge: ObsBridge, next: ObsStatus) =
 proc refreshPresence(bridge: ObsBridge) =
   ## Observe OBS and Minecraft presence directly; a failed read keeps the last values.
   bridge.lastPresenceMs = nowMs()
-  bridge.status.obsRunning = bridge.hooks.obsRunning()
+  bridge.status.obsRunning = bridge.status.connected or bridge.hooks.obsRunning()
   try:
     let minecraft = bridge.hooks.minecraftState()
     bridge.status.minecraftRunning = minecraft.running
