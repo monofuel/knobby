@@ -6,6 +6,7 @@ const
   GamesMenuId* = "games"
   GamesRootKey* = 7
   MinecraftKey* = 7
+  GamesTurboKey* = 14
   MinecraftArtwork* = "games/minecraft"
   GamesArtwork* = ["games/menu", "games/ffxiv", "games/decompbound", "games/mono-retro",
     "games/back", MinecraftArtwork]
@@ -44,6 +45,20 @@ proc addMinecraftButton(deck: JsonNode, image: string) =
       deck.elems[index] = entry
       return
   deck.add(entry)
+
+proc addGamesTurbo(deck, home: JsonNode) =
+  ## Reuse Home's stateful Turbo control beside Back, preserving any existing placement.
+  for button in deck:
+    if button["action"]["kind"].getStr() == "hippoTurbo": return
+  for button in home:
+    if button["action"]["kind"].getStr() == "hippoTurbo":
+      for existing in deck:
+        if existing["key"].getInt() == GamesTurboKey:
+          raise newException(ValueError, "Games key 14 is occupied; refusing to replace it.")
+      let turbo = button.copy()
+      turbo["key"] = %GamesTurboKey
+      deck.add(turbo)
+      return
 
 proc refreshDecompboundArtwork*(source: JsonNode, imagePath: string): JsonNode =
   ## Replace only the image of the unique standard Decompbound action, preserving editor changes.
@@ -95,5 +110,6 @@ proc installGamesMenu*(source: JsonNode, artwork: Table[string, string]): JsonNo
     let entry = gamesFace(GamesRootKey, "Games", action, artwork["games/menu"])
     if slot < 0: root["deck"].add(entry)
     else: root["deck"].elems[slot] = entry
+  addGamesTurbo(existing["deck"], root["deck"])
   addMinecraftButton(existing["deck"], artwork[MinecraftArtwork])
   validateButtonConfig(result)

@@ -98,7 +98,13 @@ suite "Games menu":
     let directory = createTempDir("knobby-games-menu-", "")
     defer: removeDir(directory)
     let paths = newButtonPaths(directory / "config", directory / "state")
-    writeFileAtomic(paths.configPath(), encodeConfigFile(installGamesMenu(fixture(), artwork())))
+    let source = installGamesMenu(fixture(), artwork())
+    source["menus"][0]["deck"].add(%*{"key": 8, "title": "Turbo", "action": {"kind": "hippoTurbo"},
+      "visual": {"image": "assets/off.png", "states": {"running": "assets/pending.png"}}})
+    let updated = installGamesMenu(source, artwork())
+    check buttonAt(updated, GamesMenuId, "deck", 14)["visual"] == buttonAt(source, "root", "deck", 8)["visual"]
+    check installGamesMenu(updated, artwork()) == updated
+    writeFileAtomic(paths.configPath(), encodeConfigFile(updated))
     initializeButtons(paths, ButtonServices(prepare: fakePrepare, importAsset: fakeImport))
     startButtonWorker()
     defer: stopButtonWorker()
@@ -120,6 +126,8 @@ suite "Games menu":
     check captured[1]["action"]["command"].getStr() == decompboundCommand()
     check captured[2]["action"]["command"].getStr() == monoRetroCommand()
     check captured[3]["action"]["command"].getStr() == minecraftCommand()
+    press(14)
+    check takeButtonActions()[0]["action"]["kind"].getStr() == "hippoTurbo"
     press(5)
     press(5)
     check takeButtonActions().len == 0
