@@ -3,7 +3,7 @@ import
   knobby/[cieldalaes, controls_state, ipc]
 
 const
-  Online = "1\nLoadState=loaded\nActiveState="
+  Online = "1\nCharging\nLoadState=loaded\nActiveState="
   Healthy = """{"state":"ready","status":"ok","loaded":true}"""
 
 var
@@ -13,32 +13,38 @@ var
 
 proc fixture(command: string, args: seq[string], timeoutMs: int): string =
   ## Emulate only bounded Cieldalaes probes and capture every attempted mutation.
-  if command == "curl":
-    doAssert "1" in args and args[^1].endsWith(":1235/health")
-    return health
   doAssert command == "ssh" and "BatchMode=yes" in args and timeoutMs <= 3500
-  if args[^1].startsWith("cat "): return unit
+  if "--max-time 1 http://127.0.0.1:1235/health" in args[^1]:
+    return if unit.endsWith("=active"): unit & "\n" & health else: unit
   commands.add(args[^1])
   if "start " in args[^1]: raise newException(OSError, "start rejected")
   unit = Online & "deactivating"
 
 suite "Cieldalaes inference":
-  test "a missing listener is transitional only during a pending operation":
+  test "cold load stays amber across a 791 second startup but expires":
     var state: CielControl
     state.observe(stopped, 1)
     state.press(2)
     state.queued = false
-    state.observe(noListener, 3)
+    unit = Online & "active"
+    health = "refused"
+    state.observe(probeCiel(fixture), 3)
     check state.face(4) == "running"
-    state.observe(noListener, 70_000)
-    check state.face(70_000) == "unavailable"
-    state.observe(ready, 71_000)
-    check state.face(90_000) == "unavailable"
+    state.observe(noListener, 791_000)
+    check state.face(791_000) == "running"
+    state.observe(noListener, 1_300_000)
+    check state.face(1_300_000) == "unavailable"
+    state.observe(ready, 1_301_000)
+    check state.face(1_320_000) == "unavailable"
+    state.observe(noListener, 1_321_000)
+    check state.face(1_321_000) == "unavailable"
   test "AC and loaded unit gate health, including cached or misleading ready responses":
     health = Healthy
     unit = "0\nLoadState=loaded\nActiveState=active"
     check probeCiel(fixture) == battery
-    unit = "1\nLoadState=not-found\nActiveState=inactive"
+    unit = Online.replace("Charging", "Discharging") & "active"
+    check probeCiel(fixture) == battery
+    unit = "1\nCharging\nLoadState=not-found\nActiveState=inactive"
     check probeCiel(fixture) == unknown
     unit = Online & "inactive"
     check probeCiel(fixture) == stopped
@@ -74,7 +80,7 @@ suite "Cieldalaes inference":
     pollCieldalaes(false, fixture)
     requestCieldalaes()
     check commands.len == 2
-    check commands[1].endsWith("--no-block stop hippo-leap-cieldalaes.service")
+    check commands[1].endsWith("--no-block stop hippo-leap-cieldalaes.service'")
     check cieldalaesStatus()["state"].getStr() == "running"
     unit = Online & "inactive"
     pollCieldalaes(false, fixture, later)

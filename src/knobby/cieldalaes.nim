@@ -8,7 +8,7 @@ type
   CielCommand* = proc (command: string, args: seq[string], timeoutMs: int): string {.gcsafe.}
   CielControl* = object
     observed*: CielState
-    observedAt*, deadline*: int64
+    observedAt*, deadline*, listenerDeadline: int64
     target*: CielState
     queued*: bool
 
@@ -16,12 +16,20 @@ const
   Host = "10.11.2.21"
   Unit = "hippo-leap-cieldalaes.service"
   Power = "/sys/class/power_supply/ACAD/online"
+  BatteryStatus = "/sys/class/power_supply/BAT1/status"
   SshArgs = @["-n", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
     "-o", "ConnectTimeout=2", "monofuel@" & Host]
   SshTimeout = 3500
-  Inspect = "cat " & Power & " && systemctl --user show " & Unit & " -p LoadState -p ActiveState"
+  # Keep health on loopback inside the same SSH probe. Preserve HTTP 503 drain bodies.
+  Inspect = "sh -c 'set -e; cat " & Power & " " & BatteryStatus &
+    "; unit=$(systemctl --user show " & Unit & " -p LoadState -p ActiveState)" &
+    "; echo \"$unit\"; if echo \"$unit\" | grep -qx ActiveState=active; then " &
+    "curl -sS --noproxy \"*\" --max-time 1 http://127.0.0.1:1235/health" &
+    " || { test $? = 7 && echo refused; }; fi'"
   FreshMs = 10_000
   PendingMs = 60_000
+  # A cold model load over Wi-Fi took 791 seconds before the listener opened.
+  ColdLoadMs = 20 * 60_000
   PollMs = 5000
   TransitionMs = 1500
 
@@ -33,23 +41,17 @@ initLock(lock)
 
 proc probeCiel*(run: CielCommand = runAudioCommand): CielState =
   ## Require independent power and unit evidence even when the health endpoint responds.
-  let lines = run("ssh", SshArgs & Inspect, SshTimeout).strip().splitLines()
+  let lines = run("ssh", SshArgs & Inspect, SshTimeout).strip().split('\n', maxsplit = 4)
   if lines.len == 0: return unknown
-  if lines[0] == "0": return battery
-  if lines[0] != "1" or "LoadState=loaded" notin lines: return unknown
+  if lines[0] == "0" or "Discharging" in lines: return battery
+  if lines.len < 4 or lines[0] != "1" or "LoadState=loaded" notin lines: return unknown
   if "ActiveState=inactive" in lines: return stopped
   if "ActiveState=failed" in lines: return failed
   if "ActiveState=deactivating" in lines: return draining
   if "ActiveState=activating" in lines: return loading
-  if "ActiveState=active" notin lines: return unknown
-  # The model can load before the HTTP listener is bound. Keep a pending start amber.
-  var body: string
-  try:
-    body = run("curl", @["-sS", "--noproxy", "*", "--max-time", "1",
-      "http://" & Host & ":1235/health"], 1200)
-  except OSError:
-    return noListener
-  let health = parseJson(body)
+  if "ActiveState=active" notin lines or lines.len != 5: return unknown
+  if lines[4] == "refused": return noListener
+  let health = parseJson(lines[4])
   case health{"state"}.getStr()
   of "ready":
     if health{"status"}.getStr() == "ok" and health{"loaded"}.getBool(): return ready
@@ -63,9 +65,10 @@ proc changeCiel*(target: CielState, run: CielCommand = runAudioCommand) =
     start = target == ready
     expected = if start: "inactive" else: "active"
     operation = if start: "start" else: "stop"
-    command = "test \"$(systemctl --user show -p ActiveState --value " & Unit &
-      ")\" = " & expected & " && test \"$(cat " & Power &
-      ")\" = 1 && systemctl --user --no-block " & operation & " " & Unit
+    command = "sh -c 'test \"$(systemctl --user show -p ActiveState --value " & Unit &
+      ")\" = " & expected & " && test \"$(cat " & BatteryStatus &
+      ")\" != Discharging && test \"$(cat " & Power &
+      ")\" = 1 && systemctl --user --no-block " & operation & " " & Unit & "'"
   discard run("ssh", SshArgs & command, SshTimeout)
 
 proc face*(state: CielControl, now: int64): string =
@@ -76,6 +79,7 @@ proc face*(state: CielControl, now: int64): string =
   of ready: "ready"
   of stopped: "off"
   of loading, draining: "running"
+  of noListener: (if now < state.listenerDeadline: "running" else: "unavailable")
   else: "unavailable"
 
 proc press*(state: var CielControl, now: int64) =
@@ -99,9 +103,11 @@ proc cieldalaesStatus*(): JsonNode =
 
 proc observe*(state: var CielControl, value: CielState, now: int64) =
   ## End pending feedback on confirmation, loss of authority, or timeout.
+  if value == noListener and state.observed != noListener:
+    state.listenerDeadline = if state.observed == ready: 0'i64 else: now + ColdLoadMs
   state.observed = value
   state.observedAt = now
-  if value == state.target or value in {unknown, battery, failed} or now >= state.deadline:
+  if value == state.target or value in {unknown, battery, failed, noListener} or now >= state.deadline:
     state.deadline = 0
 
 proc pollCieldalaes*(visible: bool, run: CielCommand = runAudioCommand, now = monotonicMs()) =
