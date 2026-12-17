@@ -44,7 +44,7 @@ proc sampleArtwork(): Table[string, string] =
     result[name] = "assets/" & name.extractFilename() & ".png"
 
 suite "monolab menu installation":
-  test "installs Monolab on Home key 9 with four ComfyUI toggles and Turbo shortcut":
+  test "installs Monolab with Cieldalaes below Turbo and preserves existing keys":
     let installed = installMonolabMenu(sampleBaseConfig(), sampleArtwork())
     let rootEntry = buttonAt(installed, "root", "deck", MonolabRootKey)
     check rootEntry["action"] == %*{"kind": "menu", "menu": MonolabMenuId, "target": "deck"}
@@ -56,14 +56,22 @@ suite "monolab menu installation":
     check buttonAt(installed, MonolabMenuId, "deck", 15)["action"]["kind"].getStr() == "none"
     # Idempotent re-run preserves existing config.
     check installMonolabMenu(installed, sampleArtwork()) == installed
-    # Existing menu with legacy Back key 15 has it removed and refreshes Home + toggle artwork.
+    # The additive migration preserves existing shortcuts and refreshes only requested art.
     var legacy = parseJson($installed)
     for menu in legacy["menus"]:
       if menu["id"].getStr() == MonolabMenuId:
+        for i, entry in menu["deck"].elems:
+          if entry["key"].getInt() == 11:
+            menu["deck"].elems.delete(i)
+            break
         menu["deck"].add(%*{"key": 15, "title": "Back", "action": {"kind": "back"}})
     var updatedArt = sampleArtwork()
     updatedArt["monolab/menu"] = "assets/new-monolab-menu.png"
     let refreshed = installMonolabMenu(legacy, updatedArt, refreshArtwork = true)
-    check buttonAt(refreshed, MonolabMenuId, "deck", 15)["action"]["kind"].getStr() == "none"
+    check buttonAt(refreshed, MonolabMenuId, "deck", 15)["action"]["kind"].getStr() == "back"
+    let ciel = buttonAt(refreshed, MonolabMenuId, "deck", 11)
+    check ciel["action"]["kind"].getStr() == "hippoCieldalaes"
+    check ciel["visual"]["states"].len == 3
+    check ciel["customLogic"].getBool()
     check buttonAt(refreshed, "root", "deck", MonolabRootKey)["visual"]["image"].getStr() ==
       "assets/new-monolab-menu.png"

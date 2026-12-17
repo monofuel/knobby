@@ -1,6 +1,6 @@
 import
   std/[json, locks, monotimes, times],
-  ./[audio_status, discord_calls, obs_state]
+  ./[audio_status, cieldalaes, discord_calls, obs_state]
 
 type
   PendingTransition* = enum
@@ -68,7 +68,7 @@ type
 
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
-    "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo",
+    "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo", "hippoCieldalaes",
     "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem",
     "rachaDesktop", "rachaGarden"]
   ControlStaleMs* = 4000
@@ -566,6 +566,7 @@ proc readControlStatus*(): JsonNode {.gcsafe.} =
       deepCopy(rachaGarden, rachaGardenShared)
   result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy, rachaDesktop, rachaGarden)
   result["calls"] = readDiscordCallStatus()
+  result["hippoCieldalaes"] = cieldalaesStatus()
 
 proc readIndicators*(): JsonNode {.gcsafe.} =
   ## Return the OBS and control status that selects Deck state artwork.
@@ -612,13 +613,7 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     elif calls{"state"}.getStr() == "ringing" and
         calls.flag(if action == "discordAcceptVideo": "videoAvailable" else: "voiceAvailable"):
       result = ReadyVisual
-  of "hippoTurbo":
-    case controls{"hippoTurbo"}{"state"}.getStr()
-    of ReadyState: result = ReadyVisual
-    of "running": result = RunningVisual
-    of "off": result = BaseVisual
-    else: result = UnavailableVisual
-  of "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem":
+  of "hippoCieldalaes", "hippoTurbo", "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem":
     case controls{action}{"state"}.getStr()
     of ReadyState: result = ReadyVisual
     of "running": result = RunningVisual
@@ -669,6 +664,13 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
         calls.flag(if action == "discordAcceptVideo": "videoAvailable" else: "voiceAvailable"):
       result = if action == "discordAcceptVideo": "Incoming call; answer with video" else: "Incoming call; answer with voice"
     else: result = "Waiting for an incoming call with this answer option"
+  of "hippoCieldalaes":
+    let ciel = controls{action}
+    case ciel{"state"}.getStr()
+    of "ready": result = "Cieldalaes ready. Press to drain and stop."
+    of "running": result = "Cieldalaes starting or draining."
+    of "off": result = "Cieldalaes off. Press to start on AC power."
+    else: result = "Cieldalaes unavailable (" & ciel{"observation"}.getStr("unknown") & ")."
   of "hippoTurbo":
     let turbo = controls{"hippoTurbo"}
     case turbo{"state"}.getStr()

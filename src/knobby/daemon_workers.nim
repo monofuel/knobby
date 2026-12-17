@@ -1,7 +1,7 @@
 import
   std/[atomics, json, locks, os, strutils],
   ./[actions, audio_status, bindings, button_config, button_media, button_runtime,
-    common, controls_state, discord_calls, discord_worker, fader_cache, ipc, midi_events, obs_state, obs_worker,
+    cieldalaes, common, controls_state, discord_calls, discord_worker, fader_cache, ipc, midi_events, obs_state, obs_worker,
     razer_lighting, runtime, status, stream_deck]
 
 from ./stream_deck_player import runConfiguredSession
@@ -28,7 +28,7 @@ const
 var
   actionLock: Lock
   pending: PendingActions
-  actionThread, faderThread, deckThread, audioThread, turboThread, comfyThread, stateThread: Thread[void]
+  actionThread, faderThread, deckThread, audioThread, cielThread, turboThread, comfyThread, stateThread: Thread[void]
   persistenceThread: Thread[FaderPositions]
   persistenceStopping: Atomic[bool]
   viewerListening: Atomic[bool]
@@ -383,6 +383,12 @@ proc runPersistence(saved: FaderPositions) {.thread.} =
     sleep(CachePollMs)
   save(force = true)
 
+proc runCieldalaes() {.thread.} =
+  ## Keep bounded network probes independent of Deck input and local Turbo.
+  while not shouldStop():
+    pollCieldalaes(viewerListening.load() or deckShows({HippoCieldalaesAction}))
+    sleep(CachePollMs)
+
 proc startDeviceWorkers*() =
   ## Start independently owned device, action, observation, and IPC workers.
   let paths = newButtonPaths()
@@ -424,6 +430,7 @@ proc startDeviceWorkers*() =
   createThread(faderThread, runFaders)
   createThread(deckThread, runDeck)
   createThread(audioThread, runAudio)
+  createThread(cielThread, runCieldalaes)
   createThread(turboThread, runHippoTurbo)
   createThread(comfyThread, runComfy)
   createThread(stateThread, runStateServer)
@@ -437,6 +444,7 @@ proc stopDeviceWorkers*() =
   joinThread(faderThread)
   joinThread(deckThread)
   joinThread(audioThread)
+  joinThread(cielThread)
   joinThread(turboThread)
   joinThread(comfyThread)
   joinThread(stateThread)

@@ -13,7 +13,7 @@ type
     ObsAction = "obs", DiscordDeafenAction = "discordDeafen",
     OpenDiscordAction = "openDiscord", MixerOverlayAction = "mixerOverlay",
     DiscordAcceptVoiceAction = "discordAcceptVoice", DiscordAcceptVideoAction = "discordAcceptVideo",
-    DeckMenuAction = "deckMenu", HippoTurboAction = "hippoTurbo",
+    DeckMenuAction = "deckMenu", HippoTurboAction = "hippoTurbo", HippoCieldalaesAction = "hippoCieldalaes",
     ComfyRachaHighSteelAction = "comfyRachaHighSteel",
     ComfyRachaAzemAction = "comfyRachaAzem",
     ComfyMonofuelHighSteelAction = "comfyMonofuelHighSteel",
@@ -73,7 +73,7 @@ const
   ActionFields = ["command", "menu", "target", "operation"]
   NamedActionKinds* = {GrokAction, ClaudeAction, FfxivAction, MicrophonesAction, DiscordAction,
     DiscordDeafenAction, OpenDiscordAction, MixerOverlayAction,
-    DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction,
+    DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction, HippoCieldalaesAction,
     ComfyRachaHighSteelAction, ComfyRachaAzemAction,
     ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction,
     RachaDesktopAction, RachaGardenAction}
@@ -502,6 +502,7 @@ proc namedActionDescription*(kind: ConfigActionKind): string =
   of DiscordAcceptVideoAction: "Answer an incoming Discord call with video."
   of MixerOverlayAction: "Show the mixer overlay."
   of HippoTurboAction: "Toggle High Steel HippoLeap Turbo inference on or off."
+  of HippoCieldalaesAction: "Toggle Cieldalaes inference for Switchyard."
   of ComfyRachaHighSteelAction: "Toggle Racha automation ComfyUI (:8188) on High Steel."
   of ComfyRachaAzemAction: "Toggle Racha automation ComfyUI (:8188) on Azem."
   of ComfyMonofuelHighSteelAction: "Toggle personal Monofuel ComfyUI (:8189) on High Steel."

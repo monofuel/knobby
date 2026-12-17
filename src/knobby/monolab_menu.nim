@@ -6,7 +6,9 @@ const
   MonolabMenuId* = "monolab"
   MonolabRootKey* = 9
   MonolabStaticArtwork* = ["monolab/menu"]
-  MonolabComfyControls* = [
+  CieldalaesButton = (key: 11, title: "Cieldalaes", kind: "hippoCieldalaes", prefix: "monolab/cieldalaes")
+  MonolabControls* = [
+    CieldalaesButton,
     (key: 2, title: "Racha HS", kind: "comfyRachaHighSteel", prefix: "monolab/racha-hs"),
     (key: 3, title: "Racha Azem", kind: "comfyRachaAzem", prefix: "monolab/racha-azem"),
     (key: 7, title: "Monofuel HS", kind: "comfyMonofuelHighSteel", prefix: "monolab/monofuel-hs"),
@@ -18,7 +20,7 @@ proc monolabArtworkNames*(): seq[string] =
   ## List every artwork asset name needed by the Monolab submenu.
   for name in MonolabStaticArtwork:
     result.add(name)
-  for control in MonolabComfyControls:
+  for control in MonolabControls:
     result.add(control.prefix)
     for state in ["running", "ready", "unavailable"]:
       result.add(control.prefix & "-" & state)
@@ -27,7 +29,7 @@ proc staticFace(key: int, title: string, action: JsonNode, image: string): JsonN
   %*{"key": key, "title": title, "action": action,
     "visual": {"image": image, "showTitle": false}}
 
-proc statefulComfyFace(key: int, title, kind, prefix: string, artwork: Table[string, string]): JsonNode =
+proc statefulFace(key: int, title, kind, prefix: string, artwork: Table[string, string]): JsonNode =
   %*{"key": key, "title": title, "customLogic": true,
     "action": {"kind": kind},
     "visual": {
@@ -48,7 +50,7 @@ proc findExistingHippoTurbo(rootMenu: JsonNode): JsonNode =
 
 proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
     refreshArtwork = false): JsonNode =
-  ## Add Monolab ComfyUI controls without replacing other pages, MIDI bindings, or an occupied Home entry.
+  ## Add Monolab controls without replacing other pages, MIDI bindings, or an occupied Home entry.
   result = parseJson($source)
   var root, existing: JsonNode
   for menu in result["menus"]:
@@ -65,18 +67,21 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
   if not existing.isNil:
     if slot < 0 or root["deck"][slot]["action"] != action:
       raise newException(ValueError, "An unrelated Monolab menu already exists.")
-    var filtered = newJArray()
+    let ciel = CieldalaesButton
+    var installed, occupied: bool
     for button in existing["deck"]:
-      if button{"action"}{"kind"}.getStr() != "back":
-        filtered.add(button)
-    existing["deck"] = filtered
+      if button{"action"}{"kind"}.getStr() == ciel.kind: installed = true
+      if button["key"].getInt() == ciel.key: occupied = true
+    if not installed:
+      if occupied: raise newException(ValueError, "Monolab key 11 is occupied.")
+      existing["deck"].add(statefulFace(ciel.key, ciel.title, ciel.kind, ciel.prefix, artwork))
     if refreshArtwork:
       let rootVisual = root["deck"][slot]{"visual"}
       if not rootVisual.isNil and rootVisual.kind == JObject:
         rootVisual["image"] = %artwork["monolab/menu"]
       for button in existing["deck"]:
         let kind = button{"action"}{"kind"}.getStr()
-        for control in MonolabComfyControls:
+        for control in MonolabControls:
           if kind == control.kind:
             let visual = button{"visual"}
             if not visual.isNil and visual.kind == JObject:
@@ -93,8 +98,8 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
         toggle["action"]{"kind"}.getStr() != "deckMenu":
       raise newException(ValueError, "Monolab requires the existing Home1/Menu5 navigation.")
     var deck = @[home, toggle]
-    for control in MonolabComfyControls:
-      deck.add(statefulComfyFace(control.key, control.title, control.kind, control.prefix, artwork))
+    for control in MonolabControls:
+      deck.add(statefulFace(control.key, control.title, control.kind, control.prefix, artwork))
     let existingTurbo = findExistingHippoTurbo(root)
     if not existingTurbo.isNil:
       existingTurbo["key"] = %6

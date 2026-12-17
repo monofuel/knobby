@@ -193,6 +193,26 @@ proc main() =
     ComfyStateStyle(suffix: "-unavailable", theme: ThemeRed, tag: "BLOCK",
       led: rgb(0xef4444), ledHi: rgb(0xff9a8a), dimSprite: false, slash: true)
   ]
+  const Laptop = [
+    "..OOOOOOOOOOOOOO..",
+    "..OWWWWWWWWWWWWO..",
+    "..OGDDDDDDDDDDGO..",
+    "..OGDDDALADDDDGO..",
+    "..OGDDALLLADDDGO..",
+    "..OGDALLDLLADDGO..",
+    "..OGDDALLLADDDGO..",
+    "..OGDDDALADDDDGO..",
+    "..OGDDDDDDDDDDGO..",
+    "..OOOOOOOOOOOOOO..",
+    ".OWWWGGGGGGGGWWWO.",
+    "OGGGGGGWWWWGGGGLGO",
+    ".OOOOOOOOOOOOOOOO."]
+  for st in states:
+    var c = newButtonCanvas(st.theme)
+    c.drawSprite(Laptop, hostPalette(st), scale = 3, centerY = 24, centerX = 36)
+    if st.slash: c.drawSlash(16, 38, 55, 9, rgb(0xffffff), thickness = 3)
+    c.drawLabel(st.theme, "CIELDALAES", st.tag)
+    c.saveButtonPng(dir / ("cieldalaes" & st.suffix & ".png"))
   for t in targets:
     for st in states:
       renderComfyToggle(dir / (t.file & st.suffix & ".png"), t.isRacha, t.isAzem, t.top, st)
