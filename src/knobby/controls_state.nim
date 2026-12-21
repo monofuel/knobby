@@ -670,6 +670,11 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
     of "ready": result = "Cieldalaes ready. Press to drain and stop."
     of "running": result = "Cieldalaes starting or draining."
     of "off": result = "Cieldalaes off. Press to start on AC power."
+    of "unavailable":
+      case ciel{"observation"}.getStr()
+      of "comfyRunning": result = "Cieldalaes blocked by ComfyUI."
+      of "battery": result = "Cieldalaes blocked on battery power."
+      else: result = "Cieldalaes unavailable."
     else: result = "Cieldalaes unavailable (" & ciel{"observation"}.getStr("unknown") & ")."
   of "hippoTurbo":
     let turbo = controls{"hippoTurbo"}

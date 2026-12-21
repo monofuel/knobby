@@ -4,7 +4,7 @@ import
 
 type
   CielState* = enum
-    unknown, battery, stopped, loading, draining, ready, failed, noListener
+    unknown, battery, comfyRunning, stopped, loading, draining, ready, failed, noListener
   CielCommand* = proc (command: string, args: seq[string], timeoutMs: int): string {.gcsafe.}
   CielControl* = object
     observed*: CielState
@@ -20,10 +20,14 @@ const
   SshArgs = @["-n", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
     "-o", "ConnectTimeout=2", "monofuel@" & Host]
   SshTimeout = 3500
+  CheckComfy = "containers=$(docker container ls --format \"{{.Names}}\"); comfy=off; " &
+    "for container in $containers; do case \"$container\" in " &
+    "racha-comfyui|code_amd-comfyui-1) comfy=running ;; esac; done"
   # Keep health on loopback inside the same SSH probe. Preserve HTTP 503 drain bodies.
   Inspect = "sh -c 'set -e; cat " & Power & " " & BatteryStatus &
     "; unit=$(systemctl --user show " & Unit & " -p LoadState -p ActiveState)" &
-    "; echo \"$unit\"; if echo \"$unit\" | grep -qx ActiveState=active; then " &
+    "; " & CheckComfy & "; echo \"$unit\"; echo ComfyState=$comfy" &
+    "; if test \"$comfy\" = off && echo \"$unit\" | grep -qx ActiveState=active; then " &
     "curl -sS --noproxy \"*\" --max-time 1 http://127.0.0.1:1235/health" &
     " || { test $? = 7 && echo refused; }; fi'"
   FreshMs = 10_000
@@ -41,17 +45,20 @@ initLock(lock)
 
 proc probeCiel*(run: CielCommand = runAudioCommand): CielState =
   ## Require independent power and unit evidence even when the health endpoint responds.
-  let lines = run("ssh", SshArgs & Inspect, SshTimeout).strip().split('\n', maxsplit = 4)
+  let lines = run("ssh", SshArgs & Inspect, SshTimeout).strip().split('\n', maxsplit = 5)
   if lines.len == 0: return unknown
   if lines[0] == "0" or "Discharging" in lines: return battery
-  if lines.len < 4 or lines[0] != "1" or "LoadState=loaded" notin lines: return unknown
+  if lines.len < 5 or lines[0] != "1" or "LoadState=loaded" notin lines: return unknown
+  if lines[4] == "ComfyState=running": return comfyRunning
+  if lines[4] != "ComfyState=off": return unknown
   if "ActiveState=inactive" in lines: return stopped
   if "ActiveState=failed" in lines: return failed
   if "ActiveState=deactivating" in lines: return draining
   if "ActiveState=activating" in lines: return loading
-  if "ActiveState=active" notin lines or lines.len != 5: return unknown
-  if lines[4] == "refused": return noListener
-  let health = parseJson(lines[4])
+  if "ActiveState=reloading" in lines: return loading
+  if "ActiveState=active" notin lines or lines.len != 6: return unknown
+  if lines[5] == "refused": return noListener
+  let health = parseJson(lines[5])
   case health{"state"}.getStr()
   of "ready":
     if health{"status"}.getStr() == "ok" and health{"loaded"}.getBool(): return ready
@@ -62,13 +69,17 @@ proc probeCiel*(run: CielCommand = runAudioCommand): CielState =
 proc changeCiel*(target: CielState, run: CielCommand = runAudioCommand) =
   ## Compare the requested direction again on the host, never reverse a stale press.
   let
-    start = target == ready
-    expected = if start: "inactive" else: "active"
-    operation = if start: "start" else: "stop"
-    command = "sh -c 'test \"$(systemctl --user show -p ActiveState --value " & Unit &
-      ")\" = " & expected & " && test \"$(cat " & BatteryStatus &
-      ")\" != Discharging && test \"$(cat " & Power &
-      ")\" = 1 && systemctl --user --no-block " & operation & " " & Unit & "'"
+    readState = "state=$(systemctl --user show -p ActiveState --value " & Unit & ")"
+    checkPower = "ac=$(cat " & Power & "); bat=$(cat " & BatteryStatus &
+      "); test \"$ac\" = 1; test \"$bat\" != Discharging"
+    operation = if target == ready:
+      "test \"$state\" = inactive || test \"$state\" = failed; " &
+      checkPower & "; " & CheckComfy & "; test \"$comfy\" = off; " &
+      "if test \"$state\" = failed; then systemctl --user reset-failed " & Unit &
+      "; fi; systemctl --user --no-block start " & Unit
+    else:
+      "test \"$state\" = active; systemctl --user --no-block stop " & Unit
+    command = "sh -c 'set -e; " & readState & "; " & operation & "'"
   discard run("ssh", SshArgs & command, SshTimeout)
 
 proc face*(state: CielControl, now: int64): string =
@@ -77,7 +88,7 @@ proc face*(state: CielControl, now: int64): string =
   if now - state.observedAt > FreshMs: return "unavailable"
   case state.observed
   of ready: "ready"
-  of stopped: "off"
+  of stopped, failed: "off"
   of loading, draining: "running"
   of noListener: (if now < state.listenerDeadline: "running" else: "unavailable")
   else: "unavailable"
@@ -107,7 +118,8 @@ proc observe*(state: var CielControl, value: CielState, now: int64) =
     state.listenerDeadline = if state.observed == ready: 0'i64 else: now + ColdLoadMs
   state.observed = value
   state.observedAt = now
-  if value == state.target or value in {unknown, battery, failed, noListener} or now >= state.deadline:
+  if value == state.target or value in {unknown, battery, comfyRunning, failed, noListener} or
+      now >= state.deadline:
     state.deadline = 0
 
 proc pollCieldalaes*(visible: bool, run: CielCommand = runAudioCommand, now = monotonicMs()) =
