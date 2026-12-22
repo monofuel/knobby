@@ -205,10 +205,12 @@ proc localContainers(): tuple[racha, personal: bool] =
     result = cachedContainers
 
 proc runHippoTurbo() {.thread.} =
-  ## Observe high-steel HippoLeap systemd and /health readiness independently of audio and input.
+  ## Observe high-steel HippoLeap systemd, /health readiness, and SteamVR process state.
   var vrAutoStopTriggered = false
   while not shouldStop():
     try:
+      let steamVrRunning = isSteamVrRunning()
+      publishSteamVrObservation(running = steamVrRunning)
       let (stateOut, stateCode) = runShellCommand("systemctl --user show -p ActiveState --value " & HippoLeapServiceName)
       if stateCode != 0:
         publishHippoTurboObservation(false, false, false, false, "systemctl unavailable")
@@ -222,7 +224,7 @@ proc runHippoTurbo() {.thread.} =
         if not isActive and not isActivating:
           vrAutoStopTriggered = false
         let visible = viewerListening.load() or deckShows({HippoTurboAction})
-        let vrRunning = (isActive or isActivating or visible) and isHighSteelVrRunning()
+        let vrRunning = steamVrRunning or ((isActive or isActivating or visible) and isHighSteelVrRunning())
         if shouldAutoStopHippoTurboForVr(vrRunning, isActive, isActivating, isDraining, vrAutoStopTriggered):
           vrAutoStopTriggered = true
           stopHippoTurbo("VR detected on high-steel")

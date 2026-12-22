@@ -17,7 +17,7 @@ proc main() =
   let names =
     if refresh: @["games/decompbound"]
     elif current["menus"].getElems().anyIt(it["id"].getStr() == GamesMenuId):
-      @[MinecraftArtwork]
+      @[MinecraftArtwork] & @SteamVrArtwork
     else: @GamesArtwork
   for name in names: artwork[name] = "assets/" & name.extractFilename() & ".png"
   let preview = if refresh: refreshDecompboundArtwork(current, artwork["games/decompbound"])

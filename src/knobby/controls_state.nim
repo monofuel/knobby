@@ -66,16 +66,27 @@ type
     observedMs*: int64
     updatedMs*: int64
 
+  SteamVrObservation* = object
+    ## Live process observation for SteamVR on high-steel.
+    observed*: bool
+    running*: bool
+    pending*: PendingTransition
+    pendingUntilMs*: int64
+    error*: string
+    observedMs*: int64
+    updatedMs*: int64
+
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
     "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo", "hippoCieldalaes",
     "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem",
-    "rachaDesktop", "rachaGarden"]
+    "rachaDesktop", "rachaGarden", "steamVr"]
   ControlStaleMs* = 4000
   ComfyPendingWindowMs* = 60_000'i64
   HippoTurboPendingWindowMs* = 60_000'i64
   RachaDesktopPendingWindowMs* = 20_000'i64
   RachaGardenPendingWindowMs* = 20_000'i64
+  SteamVrPendingWindowMs* = 30_000'i64
   LiveState* = "live"
   MutedMicState* = "muted"
   MixedState* = "mixed"
@@ -98,6 +109,7 @@ var
   comfyShared {.guard: controlsLock.}: ComfyObservation
   rachaDesktopShared {.guard: controlsLock.}: RachaDesktopObservation
   rachaGardenShared {.guard: controlsLock.}: RachaGardenObservation
+  steamVrShared {.guard: controlsLock.}: SteamVrObservation
 
 initLock(controlsLock)
 
@@ -235,6 +247,21 @@ proc markRachaGardenPending*(pending: PendingTransition,
       rachaGardenShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
       rachaGardenShared.updatedMs = nowWall
 
+proc markSteamVrPending*(pending: PendingTransition,
+    windowMs = SteamVrPendingWindowMs) {.gcsafe.} =
+  ## Mark SteamVR as immediately pending a start or stop transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      if not steamVrShared.observed:
+        steamVrShared.observed = true
+        steamVrShared.observedMs = nowMono
+      steamVrShared.pending = pending
+      steamVrShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
+      steamVrShared.updatedMs = nowWall
+
 proc shouldAutoStopHippoTurboForVr*(vrRunning, serviceActive, serviceActivating,
     draining, alreadyTriggered: bool): bool =
   ## Trigger one automatic HippoLeap Turbo drain/stop when VR starts while Turbo is active.
@@ -356,6 +383,31 @@ proc publishRachaGardenObservation*(running: bool, error = "") {.gcsafe.} =
       obs.pending = reconciled.pending
       obs.pendingUntilMs = reconciled.untilMs
       deepCopy(rachaGardenShared, obs)
+
+proc publishSteamVrObservation*(running: bool, error = "") {.gcsafe.} =
+  ## Replace the shared SteamVR observation while reconciling any pending transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  var obs = SteamVrObservation(
+    observed: true,
+    running: running,
+    error: error,
+    observedMs: nowMono,
+    updatedMs: nowWall
+  )
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      let targetReached =
+        case steamVrShared.pending
+        of ptNone: true
+        of ptStarting: running or error.len > 0
+        of ptStopping: (not running) or error.len > 0
+      let reconciled = reconcilePending(
+        steamVrShared.pending, steamVrShared.pendingUntilMs, nowMono, targetReached)
+      obs.pending = reconciled.pending
+      obs.pendingUntilMs = reconciled.untilMs
+      deepCopy(steamVrShared, obs)
 
 proc isFreshControl(observedMs, nowMs: int64): bool =
   ## Accept an observation made within the staleness window of the reader's clock.
@@ -529,10 +581,36 @@ proc rachaGardenStatus*(rg: RachaGardenObservation, nowMs: int64): JsonNode =
   result = %*{"state": state, "running": rg.running, "stopping": stopping,
     "error": error, "updatedMs": rg.updatedMs}
 
+proc steamVrStatus*(sv: SteamVrObservation, nowMs: int64): JsonNode =
+  ## Describe SteamVR on high-steel as ready (on), running (starting/stopping), off, or unavailable.
+  var
+    state = UnavailableControlState
+    error = sv.error
+    stopping = false
+  if not sv.observed:
+    error = "Waiting for SteamVR status"
+  elif nowMs - sv.observedMs > ControlStaleMs * 3:
+    error = "SteamVR status is stale"
+  elif sv.error.len > 0:
+    discard
+  elif sv.pending != ptNone and nowMs < sv.pendingUntilMs:
+    state = "running"
+    stopping = sv.pending == ptStopping
+    error = ""
+  elif sv.running:
+    state = ReadyState
+    error = ""
+  else:
+    state = "off"
+    error = ""
+  result = %*{"state": state, "running": sv.running, "stopping": stopping,
+    "error": error, "updatedMs": sv.updatedMs}
+
 proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs: int64,
     turbo = HippoTurboObservation(), comfy = ComfyObservation(),
     rachaDesktop = RachaDesktopObservation(),
-    rachaGarden = RachaGardenObservation()): JsonNode =
+    rachaGarden = RachaGardenObservation(),
+    steamVr = SteamVrObservation()): JsonNode =
   ## Combine control observations into the shared status contract.
   %*{"systemMic": systemMicStatus(mic, nowMs), "discord": discordStatus(discord, nowMs),
     "hippoTurbo": hippoTurboStatus(turbo, nowMs),
@@ -541,14 +619,15 @@ proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs:
     "comfyMonofuelHighSteel": comfyInstanceStatus(comfy.monofuelHighSteel, nowMs),
     "comfyMonofuelAzem": comfyInstanceStatus(comfy.monofuelAzem, nowMs),
     "rachaDesktop": rachaDesktopStatus(rachaDesktop, nowMs),
-    "rachaGarden": rachaGardenStatus(rachaGarden, nowMs)}
+    "rachaGarden": rachaGardenStatus(rachaGarden, nowMs),
+    "steamVr": steamVrStatus(steamVr, nowMs)}
 
 proc unavailableControlStatus*(): JsonNode =
   ## Return the status reported before any control has been observed.
   controlStatusJson(MicObservation(), DiscordObservation(), 0)
 
 proc readControlStatus*(): JsonNode {.gcsafe.} =
-  ## Return an owned copy of the microphone, Discord, HippoLeap Turbo, ComfyUI, Racha Desktop, and Garden status.
+  ## Return an owned copy of the microphone, Discord, HippoLeap Turbo, ComfyUI, Racha, and SteamVR status.
   var
     mic: MicObservation
     discord: DiscordObservation
@@ -556,6 +635,7 @@ proc readControlStatus*(): JsonNode {.gcsafe.} =
     comfy: ComfyObservation
     rachaDesktop: RachaDesktopObservation
     rachaGarden: RachaGardenObservation
+    steamVr: SteamVrObservation
   {.cast(gcsafe).}:
     withLock controlsLock:
       deepCopy(mic, micShared)
@@ -564,7 +644,8 @@ proc readControlStatus*(): JsonNode {.gcsafe.} =
       deepCopy(comfy, comfyShared)
       deepCopy(rachaDesktop, rachaDesktopShared)
       deepCopy(rachaGarden, rachaGardenShared)
-  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy, rachaDesktop, rachaGarden)
+      deepCopy(steamVr, steamVrShared)
+  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy, rachaDesktop, rachaGarden, steamVr)
   result["calls"] = readDiscordCallStatus()
   result["hippoCieldalaes"] = cieldalaesStatus()
 
@@ -627,6 +708,12 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     else: result = UnavailableVisual
   of "rachaGarden":
     case controls{"rachaGarden"}{"state"}.getStr()
+    of ReadyState: result = ReadyVisual
+    of "running": result = RunningVisual
+    of "off": result = BaseVisual
+    else: result = UnavailableVisual
+  of "steamVr":
+    case controls{"steamVr"}{"state"}.getStr()
     of ReadyState: result = ReadyVisual
     of "running": result = RunningVisual
     of "off": result = BaseVisual
@@ -721,6 +808,14 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
       result = if rg.flag("stopping"): "Racha Garden wallpaper stopping" else: "Racha Garden wallpaper starting"
     of "off": result = "Racha Garden wallpaper OFF; press to start"
     else: result = "Racha Garden status unavailable: " & rg{"error"}.getStr("Waiting for status")
+  of "steamVr":
+    let sv = controls{"steamVr"}
+    case sv{"state"}.getStr()
+    of ReadyState: result = "SteamVR ON; press to stop"
+    of "running":
+      result = if sv.flag("stopping"): "SteamVR stopping" else: "SteamVR starting"
+    of "off": result = "SteamVR OFF; press to start"
+    else: result = "SteamVR status unavailable: " & sv{"error"}.getStr("Waiting for status")
   else:
     result = ""
 

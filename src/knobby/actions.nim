@@ -206,8 +206,22 @@ proc openDiscord() =
 const
   HippoLeapServiceName* = "hippo-leap.service"
   HippoLeapDrainUrl* = "http://127.0.0.1:1235/admin/drain"
+  SteamVrProcessNames* = ["vrstartup", "vrstartup.sh", "vrserver", "vrcompositor", "vrmonitor"]
   VrProcessNames* = ["vrstartup", "vrstartup.sh", "vrserver", "vrcompositor",
     "vrmonitor", "wivrn-server", "monado-service"]
+  SteamVrLaunchCommand* = "steam steam://rungameid/250820"
+  SteamVrStopCommand* =
+    "pkill -TERM -x vrmonitor 2>/dev/null || true; " &
+    "pkill -TERM -x vrserver 2>/dev/null || true; " &
+    "pkill -TERM -x vrstartup 2>/dev/null || true; " &
+    "for _ in 1 2 3 4 5; do " &
+    "pgrep -x vrserver >/dev/null 2>&1 || pgrep -x vrcompositor >/dev/null 2>&1 || " &
+    "pgrep -x vrmonitor >/dev/null 2>&1 || pgrep -x vrstartup >/dev/null 2>&1 || exit 0; " &
+    "sleep 1; done; " &
+    "pkill -KILL -x vrcompositor 2>/dev/null || true; " &
+    "pkill -KILL -x vrserver 2>/dev/null || true; " &
+    "pkill -KILL -x vrmonitor 2>/dev/null || true; " &
+    "pkill -KILL -x vrstartup 2>/dev/null || true"
   RachaComfyContainer* = "racha-comfyui"
   MonofuelComfyContainer* = "code_amd-comfyui-1"
   MonofuelComfyRoot* = "/mnt/steel-chest/Monolab/Home/monofuel/Documents/AI/comfyui"
@@ -254,12 +268,16 @@ proc isRachaGardenRunning*(): bool =
   ## Check whether the 3-monitor Japanese garden wallpaper is alive via its XDG runtime PID file.
   isRachaPidRunning("racha_garden.pid")
 
+proc isSteamVrProcessName*(comm: string): bool =
+  ## Report whether a Linux /proc comm name identifies a live SteamVR process.
+  comm.strip() in SteamVrProcessNames
+
 proc isVrProcessName*(comm: string): bool =
   ## Report whether a Linux /proc comm name identifies an active VR runtime process.
   comm.strip() in VrProcessNames
 
-proc isHighSteelVrRunning*(): bool {.gcsafe.} =
-  ## Scan /proc for live VR runtime processes without spawning external commands.
+proc hasLiveProc(names: openArray[string]): bool {.gcsafe.} =
+  ## Scan /proc for a live process whose comm name is in names without spawning external commands.
   try:
     for kind, entry in walkDir("/proc"):
       if kind != pcDir:
@@ -267,7 +285,7 @@ proc isHighSteelVrRunning*(): bool {.gcsafe.} =
       let pidName = entry.lastPathPart
       if pidName.len == 0 or not allCharsInSet(pidName, Digits):
         continue
-      if not isVrProcessName(processName(entry)): continue
+      if processName(entry).strip() notin names: continue
       try:
         let cmdPath = entry / "cmdline"
         if fileExists(cmdPath) and readFile(cmdPath).len > 0:
@@ -277,6 +295,14 @@ proc isHighSteelVrRunning*(): bool {.gcsafe.} =
   except CatchableError:
     discard
   false
+
+proc isSteamVrRunning*(): bool {.gcsafe.} =
+  ## Scan /proc for live SteamVR processes without spawning external commands.
+  hasLiveProc(SteamVrProcessNames)
+
+proc isHighSteelVrRunning*(): bool {.gcsafe.} =
+  ## Scan /proc for live VR runtime processes without spawning external commands.
+  hasLiveProc(VrProcessNames)
 
 proc isHighSteelComfyRunning*(): bool =
   ## Report whether either Racha or personal Monofuel ComfyUI is running on high-steel.
@@ -399,6 +425,19 @@ proc toggleRachaGarden() =
     markRachaGardenPending(ptStarting)
     launchDetached(RachaDesktopCtlPath & " exec-garden")
 
+proc toggleSteamVr() =
+  ## Toggle SteamVR on high-steel with immediate pending feedback and Turbo VRAM handoff.
+  if isSteamVrRunning():
+    echo "SteamVR: stopping"
+    markSteamVrPending(ptStopping)
+    launchDetached(SteamVrStopCommand)
+  else:
+    if isHighSteelTurboActive():
+      stopHippoTurbo("SteamVR button")
+    echo "SteamVR: starting"
+    markSteamVrPending(ptStarting)
+    launchDetached(SteamVrLaunchCommand)
+
 proc executeButtonAction*(action: JsonNode) =
   ## Execute an already-resolved button action without consulting the current menu.
   case action{"kind"}.getStr()
@@ -438,6 +477,8 @@ proc executeButtonAction*(action: JsonNode) =
     toggleRachaDesktop()
   of "rachaGarden":
     toggleRachaGarden()
+  of "steamVr":
+    toggleSteamVr()
   of "mixerOverlay":
     if mixerOverlayStatus(){"visible"}.getBool(): activateMixerOverlay()
   of "obs": discard queueObsOperation(action["operation"].getStr())

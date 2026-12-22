@@ -8,6 +8,7 @@ Home key **7** opens **Games**.
 | 3 | Decompbound | Run `make libretro-viewport-play` in `/home/monofuel/Documents/Projects/Sygnosphere/decompbound`, inside that project's `nix develop` environment. |
 | 4 | Mono Retro | Run the installed desktop launcher, `/home/monofuel/bin/mono-retro`, with its existing library and configuration. |
 | 7 | Minecraft | Launch the Wayfolk instance through `~/bin/prism --launch wayfolk`, using the pinned Prism Nix launcher and its X11 compositor bypass. |
+| 8 | SteamVR | Toggle SteamVR on (`steam steam://rungameid/250820`, handing off HippoLeap Turbo VRAM first) or gracefully stop it, showing live `OFF`/`WAIT`/`ON`/`ERR` state. |
 
 Home remains on key **1**, Menu on **5**, and Back on **15**. Opening Games
 does not start an application. These are normal editable button actions;

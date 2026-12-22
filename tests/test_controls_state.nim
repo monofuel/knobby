@@ -260,6 +260,25 @@ suite "control visual selection":
     publishRachaGardenObservation(running = false)
     check controlVisualState("rachaGarden", readControlStatus()) == ""
 
+    publishSteamVrObservation(running = false)
+    check controlVisualState("steamVr", readControlStatus()) == ""
+    check controlStatusDescription("steamVr", readControlStatus()) == "SteamVR OFF; press to start"
+    markSteamVrPending(ptStarting)
+    check controlVisualState("steamVr", readControlStatus()) == "running"
+    check controlStatusDescription("steamVr", readControlStatus()) == "SteamVR starting"
+    publishSteamVrObservation(running = false)
+    check controlVisualState("steamVr", readControlStatus()) == "running"
+    publishSteamVrObservation(running = true)
+    check controlVisualState("steamVr", readControlStatus()) == "ready"
+    check controlStatusDescription("steamVr", readControlStatus()) == "SteamVR ON; press to stop"
+    markSteamVrPending(ptStopping)
+    check controlVisualState("steamVr", readControlStatus()) == "running"
+    check controlStatusDescription("steamVr", readControlStatus()) == "SteamVR stopping"
+    publishSteamVrObservation(running = true)
+    check controlVisualState("steamVr", readControlStatus()) == "running"
+    publishSteamVrObservation(running = false)
+    check controlVisualState("steamVr", readControlStatus()) == ""
+
   test "descriptions explain the observed state":
     check controlStatusDescription("discord", ready(true, true)).startsWith("Discord deafened")
     check controlStatusDescription("discord", ready(true, false)) == "Discord muted"

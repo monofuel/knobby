@@ -6,10 +6,15 @@ const
   GamesMenuId* = "games"
   GamesRootKey* = 7
   MinecraftKey* = 7
+  SteamVrKey* = 8
   GamesTurboKey* = 14
   MinecraftArtwork* = "games/minecraft"
+  SteamVrPrefix* = "games/steamvr"
+  SteamVrArtwork* = [SteamVrPrefix, SteamVrPrefix & "-running",
+    SteamVrPrefix & "-ready", SteamVrPrefix & "-unavailable"]
   GamesArtwork* = ["games/menu", "games/ffxiv", "games/decompbound", "games/mono-retro",
-    "games/back", MinecraftArtwork]
+    "games/back", MinecraftArtwork, SteamVrPrefix, SteamVrPrefix & "-running",
+    SteamVrPrefix & "-ready", SteamVrPrefix & "-unavailable"]
   DecompboundDirectory* = "/home/monofuel/Documents/Projects/Sygnosphere/decompbound"
   MonoRetroLauncher* = "/home/monofuel/bin/mono-retro"
   PrismLauncher* = "/home/monofuel/bin/prism"
@@ -31,6 +36,15 @@ proc gamesFace(key: int, title: string, action: JsonNode, image: string): JsonNo
   %*{"key": key, "title": title, "action": action,
     "visual": {"image": image, "showTitle": false}}
 
+proc statefulSteamVrFace(key: int, artwork: Table[string, string]): JsonNode =
+  ## Build the custom-logic SteamVR toggle face with off/pending/on/error artwork.
+  %*{"key": key, "title": "SteamVR", "action": {"kind": "steamVr"}, "customLogic": true,
+    "visual": {"image": artwork[SteamVrPrefix], "showTitle": false,
+      "states": {
+        "running": artwork[SteamVrPrefix & "-running"],
+        "ready": artwork[SteamVrPrefix & "-ready"],
+        "unavailable": artwork[SteamVrPrefix & "-unavailable"]}}}
+
 proc addMinecraftButton(deck: JsonNode, image: string) =
   ## Add the standard launcher once and preserve existing custom controls.
   let action = %*{"kind": "command", "command": minecraftCommand()}
@@ -42,6 +56,19 @@ proc addMinecraftButton(deck: JsonNode, image: string) =
     if button["key"].getInt() == MinecraftKey:
       if button["action"]{"kind"}.getStr() != "none":
         raise newException(ValueError, "Games key 7 is occupied by another action.")
+      deck.elems[index] = entry
+      return
+  deck.add(entry)
+
+proc addSteamVrButton(deck: JsonNode, artwork: Table[string, string]) =
+  ## Add the SteamVR toggle once on Games key 8 and preserve existing custom controls.
+  for button in deck:
+    if button["action"]{"kind"}.getStr() == "steamVr": return
+  let entry = statefulSteamVrFace(SteamVrKey, artwork)
+  for index, button in deck.elems:
+    if button["key"].getInt() == SteamVrKey:
+      if button["action"]{"kind"}.getStr() != "none":
+        raise newException(ValueError, "Games key 8 is occupied by another action.")
       deck.elems[index] = entry
       return
   deck.add(entry)
@@ -112,4 +139,5 @@ proc installGamesMenu*(source: JsonNode, artwork: Table[string, string]): JsonNo
     else: root["deck"].elems[slot] = entry
   addGamesTurbo(existing["deck"], root["deck"])
   addMinecraftButton(existing["deck"], artwork[MinecraftArtwork])
+  addSteamVrButton(existing["deck"], artwork)
   validateButtonConfig(result)

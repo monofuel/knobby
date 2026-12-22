@@ -19,7 +19,8 @@ type
     ComfyMonofuelHighSteelAction = "comfyMonofuelHighSteel",
     ComfyMonofuelAzemAction = "comfyMonofuelAzem",
     RachaDesktopAction = "rachaDesktop",
-    RachaGardenAction = "rachaGarden"
+    RachaGardenAction = "rachaGarden",
+    SteamVrAction = "steamVr"
   ButtonTarget* = enum
     TargetMixer = "mixer", TargetDeck = "deck", TargetBoth = "both"
   ButtonDevice* = enum
@@ -76,7 +77,7 @@ const
     DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction, HippoCieldalaesAction,
     ComfyRachaHighSteelAction, ComfyRachaAzemAction,
     ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction,
-    RachaDesktopAction, RachaGardenAction}
+    RachaDesktopAction, RachaGardenAction, SteamVrAction}
   Sha256Initial = [0x6a09e667'u32, 0xbb67ae85'u32, 0x3c6ef372'u32, 0xa54ff53a'u32,
     0x510e527f'u32, 0x9b05688c'u32, 0x1f83d9ab'u32, 0x5be0cd19'u32]
   Sha256Rounds = [
@@ -509,6 +510,7 @@ proc namedActionDescription*(kind: ConfigActionKind): string =
   of ComfyMonofuelAzemAction: "Toggle personal Monofuel ComfyUI (:8189) on Azem."
   of RachaDesktopAction: "Toggle Racha Desktop 3D companion on or off."
   of RachaGardenAction: "Toggle 3-monitor Japanese garden wallpaper on or off."
+  of SteamVrAction: "Toggle SteamVR on or off."
   else: ""
 
 proc isQueuedAction*(kind: ConfigActionKind): bool =

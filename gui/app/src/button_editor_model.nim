@@ -37,7 +37,7 @@ const
     "Claude", "FFXIV", "Microphones", "Discord mute", "Open menu", "Back", "Home", "OBS",
     "Discord deafen", "Open Discord", "Mixer overlay", "Answer voice", "Answer video",
     "Menu drawer", "Hippo Turbo", "Cieldalaes", "ComfyUI Racha (HS)", "ComfyUI Racha (Azem)",
-    "ComfyUI Monofuel (HS)", "ComfyUI Monofuel (Azem)", "Racha Desktop", "Racha Garden"]
+    "ComfyUI Monofuel (HS)", "ComfyUI Monofuel (Azem)", "Racha Desktop", "Racha Garden", "SteamVR"]
   TargetLabels*: array[ButtonTarget, string] = ["Mixer", "Deck", "Both"]
   DeviceLabels*: array[ButtonDevice, string] = ["Arduino mixer", "Stream Deck"]
   StaleCode* = "stale"
@@ -149,7 +149,7 @@ proc controlStates*(kind: string): seq[string] =
   of "openDiscord": @["running", "ready"]
   of "discordAcceptVoice", "discordAcceptVideo": @["ready", "unavailable"]
   of "hippoCieldalaes", "hippoTurbo", "comfyRachaHighSteel", "comfyRachaAzem",
-      "comfyMonofuelHighSteel", "comfyMonofuelAzem", "rachaDesktop", "rachaGarden":
+      "comfyMonofuelHighSteel", "comfyMonofuelAzem", "rachaDesktop", "rachaGarden", "steamVr":
     @["running", "ready", "unavailable"]
   else: @[]
 

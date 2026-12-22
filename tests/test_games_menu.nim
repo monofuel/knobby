@@ -41,13 +41,13 @@ proc writeHelper(path, text: string) =
 suite "Games menu":
   test "art refresh changes only the unique launcher's image and preserves edits":
     let before = installGamesMenu(fixture(), artwork())
-    before["menus"][^1]["deck"][3]["key"] = %8
+    before["menus"][^1]["deck"][3]["key"] = %10
     before["menus"][^1]["deck"][3]["title"] = %"My adventure"
     before["menus"][^1]["deck"][3]["visual"]["showTitle"] = %true
     let expected = parseJson($before)
     expected["menus"][^1]["deck"][3]["visual"]["image"] = %"assets/new.png"
     check refreshDecompboundArtwork(before, "assets/new.png") == expected
-    check buttonAt(before, GamesMenuId, "deck", 8)["visual"]["image"].getStr() != "assets/new.png"
+    check buttonAt(before, GamesMenuId, "deck", 10)["visual"]["image"].getStr() != "assets/new.png"
     let duplicate = parseJson($before)
     let copy = parseJson($before["menus"][^1]["deck"][3])
     copy["key"] = %9
@@ -69,6 +69,10 @@ suite "Games menu":
     check buttonAt(after, GamesMenuId, "deck", 4)["action"]["command"].getStr() == monoRetroCommand()
     check buttonAt(after, GamesMenuId, "deck", MinecraftKey)["action"]["command"].getStr() ==
       minecraftCommand()
+    let steamVr = buttonAt(after, GamesMenuId, "deck", SteamVrKey)
+    check steamVr["action"] == %*{"kind": "steamVr"}
+    check steamVr["customLogic"].getBool()
+    check steamVr["visual"]["states"].len == 3
     check buttonAt(after, GamesMenuId, "deck", 15)["action"] == %*{"kind": "back"}
     let edited = parseJson($after)
     edited["menus"][^1]["deck"][2]["title"] = %"My game title"
@@ -77,22 +81,29 @@ suite "Games menu":
     occupied["menus"][0]["deck"].add(%*{"key": 7, "action": {"kind": "command", "command": "keep-me"}})
     expect ValueError: discard installGamesMenu(occupied, artwork())
 
-  test "adds Minecraft to an installed Games menu and preserves existing controls":
+  test "adds Minecraft and SteamVR to an installed Games menu and preserves existing controls":
     let before = installGamesMenu(fixture(), artwork())
     let deck = before["menus"][^1]["deck"]
-    check deck[^1]["key"].getInt() == MinecraftKey
-    deck.elems.setLen(deck.len - 1)
+    check deck[^1]["key"].getInt() == SteamVrKey
+    check deck[^2]["key"].getInt() == MinecraftKey
+    deck.elems.setLen(deck.len - 2)
     deck.add(%*{"key": 6, "title": "EVE Frontier",
       "action": {"kind": "command", "command": "preserved-eve-launcher"}})
     let updated = installGamesMenu(before, artwork())
     let expected = parseJson($before)
     expected["menus"][^1]["deck"].add(buttonAt(updated, GamesMenuId, "deck", MinecraftKey))
+    expected["menus"][^1]["deck"].add(buttonAt(updated, GamesMenuId, "deck", SteamVrKey))
     check updated == expected
     let moved = parseJson($updated)
-    moved["menus"][^1]["deck"][^1]["key"] = %8
+    moved["menus"][^1]["deck"][^2]["key"] = %9
+    moved["menus"][^1]["deck"][^1]["key"] = %10
     check installGamesMenu(moved, artwork()) == moved
-    deck.add(%*{"key": MinecraftKey, "action": {"kind": "command", "command": "custom-launcher"}})
-    expect ValueError: discard installGamesMenu(before, artwork())
+    let occupiedMc = parseJson($before)
+    occupiedMc["menus"][^1]["deck"].add(%*{"key": MinecraftKey, "action": {"kind": "command", "command": "custom-launcher"}})
+    expect ValueError: discard installGamesMenu(occupiedMc, artwork())
+    let occupiedVr = parseJson($before)
+    occupiedVr["menus"][^1]["deck"].add(%*{"key": SteamVrKey, "action": {"kind": "command", "command": "custom-vr"}})
+    expect ValueError: discard installGamesMenu(occupiedVr, artwork())
 
   test "navigation captures the intended actions and Back preserves the independent MIDI page":
     let directory = createTempDir("knobby-games-menu-", "")
@@ -120,12 +131,14 @@ suite "Games menu":
     check buttonRuntimeStatus()["deckMenu"].getStr() == GamesMenuId
     for key in 2..4: press(key)
     press(MinecraftKey)
+    press(SteamVrKey)
     let captured = takeButtonActions()
-    check captured.len == 4
+    check captured.len == 5
     check captured[0]["action"]["kind"].getStr() == "ffxiv"
     check captured[1]["action"]["command"].getStr() == decompboundCommand()
     check captured[2]["action"]["command"].getStr() == monoRetroCommand()
     check captured[3]["action"]["command"].getStr() == minecraftCommand()
+    check captured[4]["action"]["kind"].getStr() == "steamVr"
     press(14)
     check takeButtonActions()[0]["action"]["kind"].getStr() == "hippoTurbo"
     press(5)
