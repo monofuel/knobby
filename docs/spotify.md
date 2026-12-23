@@ -8,6 +8,9 @@ Home key **6** opens Spotify. The submenu keeps **Home at 1** and **Menu at 5**:
 | 3 | 0 / Low Roar | Play Low Roar's album *0* on this computer. |
 | 4 | Low Roar / Low Roar | Play Low Roar's self-titled album on this computer. |
 | 6 | Ambient | Play the requested Ambient playlist on this computer. |
+| 11 | Play / Pause | Toggle playback between playing and paused on this computer. |
+| 12 | Repeat | Cycle repeat mode (`off` -> `context` -> `track` -> `off`) on this computer. |
+| 13 | Shuffle | Toggle shuffle on or off on this computer. |
 
 These are explicit playback actions. Installation, authorization, and `status`
 do not play, pause, transfer, or change volume. Keep Spotify desktop open and

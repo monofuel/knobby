@@ -103,3 +103,43 @@ suite "Spotify playback controls":
       raise newException(IOError, "Forbidden.")
     expect IOError: executeSpotifyPlayback("ambient", "high-steel", "token", http)
     check calls == 2
+
+  test "play-pause, repeat, and shuffle inspect current state and send exact control PUTs":
+    check nextRepeatState("off") == "context"
+    check nextRepeatState("context") == "track"
+    check nextRepeatState("track") == "off"
+    check nextRepeatState("") == "context"
+
+    check spotifyControlRequest("play-pause", "local", %*{"is_playing": true}).path ==
+      "/me/player/pause?device_id=local"
+    check spotifyControlRequest("play-pause", "local", %*{"is_playing": false}).path ==
+      "/me/player/play?device_id=local"
+    check spotifyControlRequest("repeat", "local", %*{"repeat_state": "context"}).path ==
+      "/me/player/repeat?state=track&device_id=local"
+    check spotifyControlRequest("shuffle", "local", %*{"shuffle_state": false}).path ==
+      "/me/player/shuffle?state=true&device_id=local"
+    check spotifyControlRequest("shuffle", "local", %*{"shuffle_state": true}).path ==
+      "/me/player/shuffle?state=false&device_id=local"
+
+    var calls: seq[string]
+    let http: SpotifyHttp = proc(verb, url, body, contentType, token: string): JsonNode =
+      calls.add(verb & " " & url)
+      if url.endsWith("/me/player/devices"):
+        return %*{"devices": [device("local", "high-steel")]}
+      if url.endsWith("/me/player"):
+        return %*{"is_playing": true, "repeat_state": "off", "shuffle_state": false}
+      newJObject()
+    executeSpotifyPlayback("play-pause", "high-steel", "token", http)
+    executeSpotifyPlayback("repeat", "high-steel", "token", http)
+    executeSpotifyPlayback("shuffle", "high-steel", "token", http)
+    check calls == @[
+      "GET " & SpotifyApi & "/me/player/devices",
+      "GET " & SpotifyApi & "/me/player",
+      "PUT " & SpotifyApi & "/me/player/pause?device_id=local",
+      "GET " & SpotifyApi & "/me/player/devices",
+      "GET " & SpotifyApi & "/me/player",
+      "PUT " & SpotifyApi & "/me/player/repeat?state=context&device_id=local",
+      "GET " & SpotifyApi & "/me/player/devices",
+      "GET " & SpotifyApi & "/me/player",
+      "PUT " & SpotifyApi & "/me/player/shuffle?state=true&device_id=local"
+    ]

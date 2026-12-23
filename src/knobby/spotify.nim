@@ -17,6 +17,8 @@ const
   SpotifyZero* = "spotify:album:1jrEpZYD1Pn4Dvrg933YIp"
   SpotifyLowRoar* = "spotify:album:2mR9yWuHj65NkxpgFdaC2b"
   SpotifyAmbient* = "spotify:playlist:40LVHt7vpqeCSaARDgcENV"
+  SpotifyPlaybackOperations* = ["here", "zero", "low-roar", "ambient"]
+  SpotifyControlOperations* = ["play-pause", "repeat", "shuffle"]
   RefreshMarginSeconds = 60
 
 proc spotifyCredentialsPath*(): string =
@@ -138,11 +140,47 @@ proc spotifyToken*(credentials: var JsonNode, http: SpotifyHttp, now: int64): st
     credentials = updatedSpotifyTokens(credentials, response, now)
   credentials["accessToken"].getStr()
 
+proc nextRepeatState*(current: string): string =
+  ## Cycle Spotify repeat mode from off to context (album/playlist) to track and back to off.
+  case current.toLowerAscii()
+  of "context": "track"
+  of "track": "off"
+  else: "context"
+
+proc spotifyControlRequest*(operation, deviceId: string, playback: JsonNode): SpotifyRequest =
+  ## Describe one explicit transport control request based on current observed playback state.
+  if deviceId.len == 0:
+    raise newException(ValueError, "Spotify playback requires this computer's exact device ID.")
+  let encodedDevice = encodeUrl(deviceId)
+  result.verb = "PUT"
+  case operation
+  of "play-pause":
+    if playback{"is_playing"}.getBool(false):
+      result.path = "/me/player/pause?device_id=" & encodedDevice
+    else:
+      result.path = "/me/player/play?device_id=" & encodedDevice
+  of "repeat":
+    let nextState = nextRepeatState(playback{"repeat_state"}.getStr())
+    result.path = "/me/player/repeat?state=" & nextState & "&device_id=" & encodedDevice
+  of "shuffle":
+    let nextShuffle = not playback{"shuffle_state"}.getBool(false)
+    result.path = "/me/player/shuffle?state=" & $nextShuffle & "&device_id=" & encodedDevice
+  else:
+    raise newException(ValueError, "Unknown Spotify control action: " & operation)
+
 proc executeSpotifyPlayback*(operation, deviceName, token: string, http: SpotifyHttp) =
   ## Resolve the local computer afresh and submit exactly one human-requested playback operation.
-  if operation notin ["here", "zero", "low-roar", "ambient"]:
+  if operation in SpotifyPlaybackOperations:
+    let
+      devices = http("GET", SpotifyApi & "/me/player/devices", "", "", token)
+      request = spotifyPlaybackRequest(operation, selectSpotifyDevice(devices, deviceName))
+    discard http(request.verb, SpotifyApi & request.path, request.body, "application/json", token)
+  elif operation in SpotifyControlOperations:
+    let
+      devices = http("GET", SpotifyApi & "/me/player/devices", "", "", token)
+      deviceId = selectSpotifyDevice(devices, deviceName)
+      playback = http("GET", SpotifyApi & "/me/player", "", "", token)
+      request = spotifyControlRequest(operation, deviceId, playback)
+    discard http(request.verb, SpotifyApi & request.path, request.body, "", token)
+  else:
     raise newException(ValueError, "Unknown Spotify action: " & operation)
-  let
-    devices = http("GET", SpotifyApi & "/me/player/devices", "", "", token)
-    request = spotifyPlaybackRequest(operation, selectSpotifyDevice(devices, deviceName))
-  discard http(request.verb, SpotifyApi & request.path, request.body, "application/json", token)

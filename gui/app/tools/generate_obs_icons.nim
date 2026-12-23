@@ -982,7 +982,10 @@ proc generateSpotifyIcons() =
       ("here", @["THIS PC", "PLAY"], GreenTone),
       ("zero", @["0", "LOW ROAR"], GreenTone),
       ("low-roar", @["LOW ROAR", "LOW ROAR"], GreenTone),
-      ("ambient", @["AMBIENT"], GreenTone)]:
+      ("ambient", @["AMBIENT"], GreenTone),
+      ("play-pause", @["PLAY", "PAUSE"], GreenTone),
+      ("repeat", @["REPEAT"], GreenTone),
+      ("shuffle", @["SHUFFLE"], GreenTone)]:
     let image = newImage(Size, Size)
     image.fillStone(tone)
     if name in ["zero", "low-roar"]:
@@ -1003,6 +1006,51 @@ proc generateSpotifyIcons() =
         for x in 33..38: image[x, y] = ink
       for y in 40..42:
         for x in 25..46: image[x, y] = ink
+    elif name == "play-pause":
+      let ink = rgb("#ccecb7")
+      for row in 0..22:
+        let half = 11 - abs(row - 11)
+        for dx in 0..(half * 3 div 2):
+          image[15 + dx, 15 + row] = ink
+      for y in 15..37:
+        for x in 41..45: image[x, y] = ink
+        for x in 50..54: image[x, y] = ink
+    elif name == "repeat":
+      let ink = rgb("#a9e278")
+      for x in 18..51:
+        for dy in 0..2: image[x, 16 + dy] = ink
+      for y in 16..26:
+        for dx in 0..2: image[18 + dx, y] = ink
+      for i in 0..5:
+        for dy in 0..1:
+          image[47 + i, 12 + i + dy] = ink
+          image[52 - i, 17 + i + dy] = ink
+      for x in 20..53:
+        for dy in 0..2: image[x, 34 + dy] = ink
+      for y in 26..36:
+        for dx in 0..2: image[51 + dx, y] = ink
+      for i in 0..5:
+        for dy in 0..1:
+          image[24 - i, 30 + i + dy] = ink
+          image[19 + i, 35 + i + dy] = ink
+    elif name == "shuffle":
+      let
+        ink = rgb("#a9e278")
+        accent = rgb("#dcecff")
+      for x in 15..54:
+        let
+          t = clamp((float(x) - 24.0) / 20.0, 0.0, 1.0)
+          y1 = int(round(18.0 + t * 18.0))
+          y2 = int(round(36.0 - t * 18.0))
+        for dy in 0..2:
+          image[x, y1 + dy] = accent
+          image[x, y2 + dy] = ink
+      for i in 0..4:
+        for dy in 0..1:
+          image[50 + i, 14 + i + dy] = ink
+          image[54 - i, 19 + i + dy] = ink
+          image[50 + i, 32 + i + dy] = accent
+          image[54 - i, 37 + i + dy] = accent
     else:
       let
         green = rgb(if name == "low-roar": "#f1d19e" else: "#a9e278")

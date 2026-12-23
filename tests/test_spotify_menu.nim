@@ -52,6 +52,18 @@ suite "Spotify menu installation":
     after["menus"][^1]["deck"][2]["title"] = %"My playback"
     check installSpotifyMenu(after, artwork()) == after
 
+  test "additively installs new transport buttons onto an existing Spotify menu":
+    let existing = installSpotifyMenu(fixture(), artwork())
+    var trimmed = newJArray()
+    for button in existing["menus"][^1]["deck"]:
+      if button["key"].getInt() notin [11, 12, 13]:
+        trimmed.add(button)
+    existing["menus"][^1]["deck"] = trimmed
+    let upgraded = installSpotifyMenu(existing, artwork())
+    check buttonAt(upgraded, "spotify", "deck", 11)["title"].getStr() == "Play / Pause"
+    check buttonAt(upgraded, "spotify", "deck", 12)["title"].getStr() == "Repeat"
+    check buttonAt(upgraded, "spotify", "deck", 13)["title"].getStr() == "Shuffle"
+
   test "refuses an occupied Home slot and an unrelated existing Spotify menu":
     let occupied = fixture()
     occupied["menus"][0]["deck"][2]["action"] = %*{"kind": "command", "command": "human-command"}

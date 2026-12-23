@@ -4,7 +4,7 @@ import
   ../src/knobby/[ipc, spotify]
 
 const
-  Usage = "Usage: knobby-spotify here|zero|low-roar|ambient|status\n" &
+  Usage = "Usage: knobby-spotify here|zero|low-roar|ambient|play-pause|repeat|shuffle|status\n" &
     "       knobby-spotify authorize --client-id CLIENT_ID [--device-name NAME]"
   RequestTimeoutMs = 10000
   AuthorizationTimeoutMs = 300000
@@ -70,6 +70,7 @@ proc spotifyHttp(verb, url, body, contentType, token: string): JsonNode =
   if contentType.len > 0: config.add("header = " & curlQuote("Content-Type: " & contentType) & "\n")
   if token.len > 0: config.add("header = " & curlQuote("Authorization: Bearer " & token) & "\n")
   if body.len > 0: config.add("data-raw = " & curlQuote(body) & "\n")
+  elif verb == "PUT": config.add("header = \"Content-Length: 0\"\n")
   process.inputStream.write(config)
   process.inputStream.close()
   let code = process.waitForExit(RequestTimeoutMs)
@@ -152,7 +153,8 @@ proc authorize(clientId, deviceName: string) =
 proc main() =
   ## Run one requested action or a read-only status check, never replaying or queuing music.
   let args = commandLineParams()
-  if args.len == 0 or args[0] notin ["here", "zero", "low-roar", "ambient", "status", "authorize"]:
+  if args.len == 0 or args[0] notin ["here", "zero", "low-roar", "ambient",
+      "play-pause", "repeat", "shuffle", "status", "authorize"]:
     quit(Usage, 2)
   let lock = acquireOwnership(privateDirectory() / "operation.lock")
   defer: discard posix.close(lock)

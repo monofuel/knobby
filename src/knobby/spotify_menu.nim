@@ -5,12 +5,17 @@ import
 const
   SpotifyMenuId* = "spotify"
   SpotifyRootKey* = 6
-  SpotifyArtwork* = ["spotify/menu", "spotify/here", "spotify/zero", "spotify/low-roar", "spotify/ambient"]
+  SpotifyArtwork* = [
+    "spotify/menu", "spotify/here", "spotify/zero", "spotify/low-roar", "spotify/ambient",
+    "spotify/play-pause", "spotify/repeat", "spotify/shuffle"]
   SpotifyCommands* = [
     (2, "Play Here", "here", "spotify/here"),
     (3, "0 - Low Roar", "zero", "spotify/zero"),
     (4, "Low Roar - Low Roar", "low-roar", "spotify/low-roar"),
-    (6, "Ambient", "ambient", "spotify/ambient")]
+    (6, "Ambient", "ambient", "spotify/ambient"),
+    (11, "Play / Pause", "play-pause", "spotify/play-pause"),
+    (12, "Repeat", "repeat", "spotify/repeat"),
+    (13, "Shuffle", "shuffle", "spotify/shuffle")]
 
 proc spotifyFace(key: int, title: string, action: JsonNode, image: string): JsonNode =
   ## Build a normal editable button with its label baked into whole-pixel artwork.
@@ -41,6 +46,24 @@ proc installSpotifyMenu*(source: JsonNode, artwork: Table[string, string]): Json
   if not existing.isNil:
     if slot < 0 or root["deck"][slot]["action"] != action:
       raise newException(ValueError, "An unrelated Spotify menu already exists; refusing to replace it.")
+    # Additively install any new standard controls onto free slots without disturbing existing buttons.
+    for (key, title, operation, art) in SpotifyCommands:
+      let cmdAction = %*{"kind": "command", "command": spotifyCommand(operation)}
+      var
+        hasAction = false
+        keyIndex = -1
+      for index, button in existing["deck"].elems:
+        if button["action"] == cmdAction:
+          hasAction = true
+        if button["key"].getInt() == key:
+          keyIndex = index
+      if not hasAction:
+        if keyIndex >= 0 and existing["deck"][keyIndex]["action"]{"kind"}.getStr() != "none":
+          raise newException(ValueError, "Spotify key " & $key & " is already occupied by a custom button.")
+        let button = spotifyFace(key, title, cmdAction, artwork[art])
+        button["customLogic"] = %true
+        if keyIndex >= 0: existing["deck"].elems[keyIndex] = button
+        else: existing["deck"].add(button)
   else:
     let home = buttonAt(source, "deck-navigation", "deck", 1)
     let toggle = buttonAt(source, "obs", "deck", 5)
