@@ -18,7 +18,8 @@ type
 
 var
   stateLock: Lock
-  shared: ViewerState
+  sharedJson: string
+  sharedError: string
   stateSeq: Atomic[int64]
   stopping: Atomic[bool]
   observerThread: Thread[void]
@@ -51,27 +52,46 @@ proc stateGeneration*(): int64 =
   ## Return a monotonic counter incremented whenever the observer receives a new snapshot.
   stateSeq.load()
 
+proc offlineState(message: string): ViewerState =
+  ## Build an unavailable viewer state without sharing cross-thread references.
+  result.snapshot.mixer = emptyMixer()
+  result.mixerError = message
+  result.deckConnected = false
+  result.deckError = message
+  result.audioError = message
+  result.mousepadPresent = false
+
 proc readState*(): ViewerState =
-  ## Copy the last received state without sharing mutable references across threads.
+  ## Parse the latest daemon snapshot on the caller's thread so cyclic JsonNodes never leak across threads.
+  var
+    rawJson: string
+    errMsg: string
   {.cast(gcsafe).}:
-    withLock stateLock: deepCopy(result, shared)
+    withLock stateLock:
+      rawJson = sharedJson
+      errMsg = sharedError
+  if errMsg.len > 0 or rawJson.len == 0:
+    return offlineState(if errMsg.len > 0: errMsg else: "Waiting for daemon")
+  try:
+    let node = parseJson(rawJson)
+    result = viewerState(decodeSnapshot(rawJson))
+    result.buttons = node{"buttonConfig"}
+    result.obs = node{"obs"}
+    result.controls = node{"controls"}
+  except CatchableError as error:
+    result = offlineState("Daemon state invalid: " & error.msg)
 
 proc unavailable(message: string) =
   ## Mark stale observations unavailable without discarding offline mapping descriptions.
   {.cast(gcsafe).}:
     withLock stateLock:
-      shared.mixerError = message
-      shared.deckConnected = false
-      shared.deckError = message
-      shared.audioError = message
-      shared.mousepadPresent = false
-      shared.buttons = nil
-      shared.obs = nil
-      shared.controls = nil
+      sharedJson = ""
+      sharedError = message
     discard stateSeq.fetchAdd(1)
 
 proc inputLoop() {.thread.} =
   ## Subscribe and reconnect; this process never opens hardware or queries audio.
+  var gcTicks = 0
   while not stopping.load():
     var peer: Peer
     try:
@@ -82,14 +102,17 @@ proc inputLoop() {.thread.} =
         for message in peer.pump():
           if message{"type"}.getStr() != "state":
             raise newException(ValueError, "Unexpected daemon message.")
-          var state = viewerState(decodeSnapshot($message["state"]))
-          state.buttons = message["state"]{"buttonConfig"}
-          state.obs = message["state"]{"obs"}
-          state.controls = message["state"]{"controls"}
+          let raw = $message["state"]
           {.cast(gcsafe).}:
-            withLock stateLock: deepCopy(shared, state)
+            withLock stateLock:
+              sharedJson = raw
+              sharedError = ""
           discard stateSeq.fetchAdd(1)
           receivedMs = monotonicMs()
+          inc gcTicks
+          if gcTicks >= 100:
+            gcTicks = 0
+            GC_fullCollect()
         if not isFresh(receivedMs, monotonicMs()):
           raise newException(IOError, "Daemon state connection is stale.")
         sleep(20)
@@ -103,7 +126,6 @@ proc inputLoop() {.thread.} =
 
 proc startObservers*() =
   ## Start a single socket subscriber; hardware ownership remains with the daemon.
-  shared.snapshot.mixer = emptyMixer()
   unavailable("Waiting for daemon")
   createThread(observerThread, inputLoop)
 

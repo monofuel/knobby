@@ -5,13 +5,8 @@ import
   ./[button_editor_model, observers, vr_panel_math]
 
 type
-  VrTab* = enum
-    vtDeck
-    vtMixer
-
   VrHitKind* = enum
     vhNone
-    vhTabToggle
     vhSideCycle
     vhPinToggle
     vhDeckKey
@@ -41,7 +36,6 @@ type
   VrUi* = ref object
     canvas*: Image
     typeface: Typeface
-    tab*: VrTab
     side*: WristSide
     pinned*: bool
     hover*: VrHitTarget
@@ -61,50 +55,66 @@ type
     hasAnimatedKey*: bool
 
 const
-  CanvasWidth* = 960
+  CanvasWidth* = 1440
   CanvasHeight* = 540
   LaserTexWidth* = 16
   LaserTexHeight* = 256
   CursorTexSize* = 32
   OuterPad = 14'f32
-  HeaderHeight = 52'f32
-  HeaderGap = 12'f32
+  HeaderHeight = 50'f32
+  HeaderGap = 10'f32
   BodyTop = OuterPad + HeaderHeight + HeaderGap
   BodyHeight = CanvasHeight.float32 - BodyTop - OuterPad
-  DeckAreaX = OuterPad + 8'f32
-  DeckAreaW = 636'f32
-  FaderAreaX = DeckAreaX + DeckAreaW + 14'f32
-  FaderAreaW = CanvasWidth.float32 - FaderAreaX - OuterPad - 8'f32
+  SectionGap = 12'f32
+
+  # Left section: 12 regular Arduino MIDI buttons (4x3 grid with labels).
+  MixerBoxX = OuterPad
+  MixerBoxW = 488'f32
+  MixerPad = 12'f32
+  MixerCols = 4
+  MixerRows = 3
+  MixerGap = 10'f32
+  MixerTileW = floor((MixerBoxW - MixerPad * 2 - (MixerCols - 1).float32 * MixerGap) / MixerCols.float32)
+  MixerTileH = floor((BodyHeight - MixerPad * 2 - (MixerRows - 1).float32 * MixerGap) / MixerRows.float32)
+  MixerGridW = MixerCols.float32 * MixerTileW + (MixerCols - 1).float32 * MixerGap
+  MixerGridH = MixerRows.float32 * MixerTileH + (MixerRows - 1).float32 * MixerGap
+  MixerOriginX = MixerBoxX + floor((MixerBoxW - MixerGridW) * 0.5'f32)
+  MixerOriginY = BodyTop + floor((BodyHeight - MixerGridH) * 0.5'f32)
+
+  # Middle section: 4 PipeWire volume sliders.
+  FaderBoxX = MixerBoxX + MixerBoxW + SectionGap
+  FaderBoxW = 270'f32
+  FaderPad = 10'f32
+  FaderCount = 4
+  FaderGap = 8'f32
+  FaderColW = floor((FaderBoxW - FaderPad * 2 - (FaderCount - 1).float32 * FaderGap) / FaderCount.float32)
+  FaderGridW = FaderCount.float32 * FaderColW + (FaderCount - 1).float32 * FaderGap
+  FaderOriginX = FaderBoxX + floor((FaderBoxW - FaderGridW) * 0.5'f32)
+  FaderTrackTop = BodyTop + 44'f32
+  FaderTrackBottom = BodyTop + BodyHeight - 44'f32
+  FaderTrackH = FaderTrackBottom - FaderTrackTop
+
+  # Right section: 15 Stream Deck graphical buttons (5x3 grid).
+  DeckBoxX = FaderBoxX + FaderBoxW + SectionGap
+  DeckBoxW = CanvasWidth.float32 - DeckBoxX - OuterPad
   DeckCols = 5
   DeckRows = 3
   DeckGap = 12'f32
-  DeckTileSize = 114'f32
+  DeckTileSize = 112'f32
   DeckGridW = DeckCols.float32 * DeckTileSize + (DeckCols - 1).float32 * DeckGap
   DeckGridH = DeckRows.float32 * DeckTileSize + (DeckRows - 1).float32 * DeckGap
-  DeckOriginX = DeckAreaX + floor((DeckAreaW - DeckGridW) * 0.5'f32)
+  DeckOriginX = DeckBoxX + floor((DeckBoxW - DeckGridW) * 0.5'f32)
   DeckOriginY = BodyTop + floor((BodyHeight - DeckGridH) * 0.5'f32)
-  MixerCols = 4
-  MixerRows = 3
-  MixerGap = 12'f32
-  MixerTileW = floor((DeckAreaW - 16'f32 - (MixerCols - 1).float32 * MixerGap) / MixerCols.float32)
-  MixerTileH = floor((BodyHeight - 24'f32 - (MixerRows - 1).float32 * MixerGap) / MixerRows.float32)
-  MixerOriginX = DeckAreaX + 8'f32
-  MixerOriginY = BodyTop + 12'f32
-  FaderCount = 4
-  FaderGap = 10'f32
-  FaderColW = floor((FaderAreaW - (FaderCount - 1).float32 * FaderGap) / FaderCount.float32)
-  FaderTrackTop = BodyTop + 42'f32
-  FaderTrackBottom = BodyTop + BodyHeight - 44'f32
-  FaderTrackH = FaderTrackBottom - FaderTrackTop
+
+  # Header action pills (right side).
   PillHeight = 34'f32
   PillY = OuterPad + floor((HeaderHeight - PillHeight) * 0.5'f32)
   PillGap = 8'f32
-  PinPillW = 92'f32
-  SidePillW = 124'f32
-  TabPillW = 112'f32
+  PinPillW = 96'f32
+  SidePillW = 128'f32
   PinPillX = CanvasWidth.float32 - OuterPad - 8'f32 - PinPillW
   SidePillX = PinPillX - PillGap - SidePillW
-  TabPillX = SidePillX - PillGap - TabPillW
+
   LocalFlashMs = 260'i64
   LocalFaderHoldMs = 450'i64
   TileCacheLimitBytes = 24 * 1024 * 1024
@@ -127,6 +137,7 @@ const
   ColorSectionBg = rgba(25, 29, 37, 235)
   ColorSectionBorder = rgba(52, 60, 74, 210)
   ColorTileBg = rgba(36, 42, 52, 255)
+  ColorTileDim = rgba(29, 34, 42, 255)
   ColorTileHover = rgba(54, 64, 79, 255)
   ColorTileActive = rgba(166, 224, 210, 255)
   ColorAccent = rgba(107, 187, 176, 255)
@@ -134,6 +145,7 @@ const
   ColorText = rgba(236, 240, 246, 255)
   ColorTextDark = rgba(18, 22, 28, 255)
   ColorMuted = rgba(154, 165, 182, 255)
+  ColorDimText = rgba(105, 115, 130, 255)
   ColorTrackBg = rgba(15, 18, 24, 255)
   ColorConnected = rgba(96, 216, 152, 255)
   ColorDisconnected = rgba(235, 118, 108, 255)
@@ -145,11 +157,10 @@ const
   ColorCursorActive = rgba(255, 218, 114, 255)
 
 proc newVrUi*(side = wsLeftOuter): VrUi =
-  ## Initialize the offscreen Pixie canvas and font resources for the VR overlay.
+  ## Initialize the offscreen Pixie canvas and font resources for the 3-section VR overlay.
   result = VrUi(
     canvas: newImage(CanvasWidth, CanvasHeight),
     typeface: parseTtf(FontBytes),
-    tab: vtDeck,
     side: side,
     draggingFader: -1,
     localFaderValues: [-1, -1, -1, -1]
@@ -193,7 +204,6 @@ proc buildLaserTexture*(active: bool): Image =
     centerX = (LaserTexWidth.float32 - 1.0'f32) * 0.5'f32
   for y in 0..<LaserTexHeight:
     let
-      # Fade gently near the controller base (bottom) and stay bright toward the tip (top).
       vNorm = y.float32 / float32(LaserTexHeight - 1)
       baseFade = clamp((1.0'f32 - vNorm) / 0.14'f32, 0.0'f32, 1.0'f32)
       tipBoost = if y < 12: 1.0'f32 else: 0.0'f32
@@ -211,8 +221,26 @@ proc buildLaserTexture*(active: bool): Image =
         a8
       )
 
+proc mixerTileRect*(row, col: int): Rect =
+  ## Return pixel bounds for a regular MIDI mixer button cell on the left side.
+  rect(
+    MixerOriginX + col.float32 * (MixerTileW + MixerGap),
+    MixerOriginY + row.float32 * (MixerTileH + MixerGap),
+    MixerTileW,
+    MixerTileH
+  )
+
+proc faderColumnRect*(index: int): Rect =
+  ## Return pixel bounds for PipeWire fader column 0..3 in the middle section.
+  rect(
+    FaderOriginX + index.float32 * (FaderColW + FaderGap),
+    BodyTop + 8'f32,
+    FaderColW,
+    BodyHeight - 16'f32
+  )
+
 proc deckTileRect*(index: int): Rect =
-  ## Return pixel bounds for zero-based Stream Deck key 0..14.
+  ## Return pixel bounds for zero-based Stream Deck graphical key 0..14 on the right side.
   let
     col = index mod DeckCols
     row = index div DeckCols
@@ -222,28 +250,6 @@ proc deckTileRect*(index: int): Rect =
     DeckTileSize,
     DeckTileSize
   )
-
-proc mixerTileRect*(row, col: int): Rect =
-  ## Return pixel bounds for a mixer button cell at grid (row, col).
-  rect(
-    MixerOriginX + col.float32 * (MixerTileW + MixerGap),
-    MixerOriginY + row.float32 * (MixerTileH + MixerGap),
-    MixerTileW,
-    MixerTileH
-  )
-
-proc faderColumnRect*(index: int): Rect =
-  ## Return pixel bounds for PipeWire fader column 0..3.
-  rect(
-    FaderAreaX + index.float32 * (FaderColW + FaderGap),
-    BodyTop + 6'f32,
-    FaderColW,
-    BodyHeight - 12'f32
-  )
-
-proc tabPillRect*(): Rect =
-  ## Return pixel bounds for the Deck/Mixer header switch pill.
-  rect(TabPillX, PillY, TabPillW, PillHeight)
 
 proc sidePillRect*(): Rect =
   ## Return pixel bounds for the wrist orientation cycle pill.
@@ -258,26 +264,21 @@ proc containsPoint(bounds: Rect, x, y: float32): bool =
   x >= bounds.x and x <= bounds.x + bounds.w and y >= bounds.y and y <= bounds.y + bounds.h
 
 proc hitTest*(ui: VrUi, x, y: float32): VrHitTarget =
-  ## Map canvas pixel coordinates to the interactive VR control under the cursor.
-  if tabPillRect().containsPoint(x, y):
-    return VrHitTarget(kind: vhTabToggle)
+  ## Map canvas pixel coordinates to the interactive VR control across all three sections.
   if sidePillRect().containsPoint(x, y):
     return VrHitTarget(kind: vhSideCycle)
   if pinPillRect().containsPoint(x, y):
     return VrHitTarget(kind: vhPinToggle)
+  for row in 0..<MixerRows:
+    for col in 0..<MixerCols:
+      if mixerTileRect(row, col).containsPoint(x, y):
+        return VrHitTarget(kind: vhMixerButton, index: ButtonGrid[row][col])
   for index in 0..<FaderCount:
     if faderColumnRect(index).containsPoint(x, y):
       return VrHitTarget(kind: vhFader, index: index)
-  case ui.tab
-  of vtDeck:
-    for index in 0..<DeckKeyCount:
-      if deckTileRect(index).containsPoint(x, y):
-        return VrHitTarget(kind: vhDeckKey, index: index + 1)
-  of vtMixer:
-    for row in 0..<MixerRows:
-      for col in 0..<MixerCols:
-        if mixerTileRect(row, col).containsPoint(x, y):
-          return VrHitTarget(kind: vhMixerButton, index: ButtonGrid[row][col])
+  for index in 0..<DeckKeyCount:
+    if deckTileRect(index).containsPoint(x, y):
+      return VrHitTarget(kind: vhDeckKey, index: index + 1)
   VrHitTarget(kind: vhNone)
 
 proc yToFaderMidi*(y: float32): int =
@@ -326,8 +327,6 @@ proc updatePointer*(
 
   if justPressed and ui.hover.kind != vhNone:
     case ui.hover.kind
-    of vhTabToggle:
-      ui.tab = if ui.tab == vtDeck: vtMixer else: vtDeck
     of vhSideCycle:
       ui.side = ui.side.nextWristSide()
       result = VrUiEvent(kind: veSideCycle)
@@ -517,8 +516,7 @@ proc drawPill(ui: VrUi, ctx: Context, bounds: Rect, label: string, hovered, acti
 
 proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false,
     drawInlineCursor = false): bool =
-  ## Render the full VR panel onto ui.canvas when any visible element changed; return true if redrawn.
-  ## Live VR renders the cursor via a separate zero-upload overlay so moving the laser never triggers SetOverlayRaw.
+  ## Render the full 3-section VR panel (Mixer buttons | Sliders | Stream Deck) when visible state changes.
   ui.ensureManifest(state)
 
   var
@@ -559,18 +557,16 @@ proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false,
     catalog = if connected and not state.snapshot.catalog.isNil: state.snapshot.catalog else: bindingCatalog()
     cx = if drawInlineCursor and ui.cursorValid: int(round(ui.cursorX)) else: -1
     cy = if drawInlineCursor and ui.cursorValid: int(round(ui.cursorY)) else: -1
-  var sig = $ord(ui.tab) & "|" & $ord(ui.side) & "|" & $ui.pinned & "|" & $connected & "|" &
+  var sig = $ord(ui.side) & "|" & $ui.pinned & "|" & $connected & "|" &
     deckMenu & "|" & deckDrawer & "|" & mixerMenu & "|" & $ord(ui.hover.kind) & ":" &
     $ui.hover.index & "|" & $cx & "," & $cy & "|" & $ui.draggingFader
   for index in 0..<FaderCount:
     sig.add("|f" & $faderDisplay[index].known & ":" & $faderDisplay[index].percent)
-  if ui.tab == vtDeck:
-    for index in 0..<DeckKeyCount:
-      sig.add("|d" & $deckLit[index] & ":" & deckPaths[index])
-  else:
-    for note in 1..MixerKeyCount:
-      let label = catalog{"buttons"}{note - 1}{"label"}.getStr()
-      sig.add("|m" & $mixerLit[note - 1] & ":" & label)
+  for index in 0..<DeckKeyCount:
+    sig.add("|d" & $deckLit[index] & ":" & deckPaths[index])
+  for note in 1..MixerKeyCount:
+    let label = catalog{"buttons"}{note - 1}{"label"}.getStr()
+    sig.add("|m" & $mixerLit[note - 1] & ":" & label)
 
   if not force and sig == ui.lastRenderSignature:
     return false
@@ -579,7 +575,7 @@ proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false,
   ui.canvas.fill(rgba(0, 0, 0, 0))
   let ctx = newContext(ui.canvas)
 
-  # Outer panel frame with clean rounded corners for transparent SteamVR compositing.
+  # Outer panel frame.
   let panelRect = rect(4'f32, 4'f32, CanvasWidth.float32 - 8'f32, CanvasHeight.float32 - 8'f32)
   ctx.fillStyle = ColorPanelBg
   ctx.fillRoundedRect(panelRect, 18'f32)
@@ -601,104 +597,70 @@ proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false,
   let
     titleFont = ui.makeFont(20'f32, ColorText)
     subFont = ui.makeFont(14.5'f32, ColorMuted)
-    modeText =
-      if ui.tab == vtDeck:
-        if deckDrawer.len > 0: "Deck · " & deckMenu & " · " & deckDrawer
-        else: "Deck · " & deckMenu
-      else:
-        "Mixer · " & mixerMenu
+    deckLabel = if deckDrawer.len > 0: deckMenu & " · " & deckDrawer else: deckMenu
+    breadcrumb = "Mixer · " & mixerMenu & "    |    Deck · " & deckLabel
   ui.canvas.fillText(titleFont, "KNOBBY",
     transform = translate(vec2(OuterPad + 38'f32, OuterPad)),
     bounds = vec2(118'f32, HeaderHeight), hAlign = LeftAlign, vAlign = MiddleAlign)
-  ui.canvas.fillText(subFont, modeText,
-    transform = translate(vec2(OuterPad + 158'f32, OuterPad)),
-    bounds = vec2(TabPillX - (OuterPad + 168'f32), HeaderHeight), hAlign = LeftAlign, vAlign = MiddleAlign)
+  ui.canvas.fillText(subFont, breadcrumb,
+    transform = translate(vec2(OuterPad + 162'f32, OuterPad)),
+    bounds = vec2(SidePillX - (OuterPad + 174'f32), HeaderHeight), hAlign = LeftAlign, vAlign = MiddleAlign)
 
-  ui.drawPill(ctx, tabPillRect(), if ui.tab == vtDeck: "DECK ▸" else: "MIXER ▸",
-    ui.hover.kind == vhTabToggle, ui.tab == vtMixer)
   ui.drawPill(ctx, sidePillRect(), wristSideLabel(ui.side),
     ui.hover.kind == vhSideCycle, false)
   ui.drawPill(ctx, pinPillRect(), if ui.pinned: "PINNED" else: "WRIST",
     ui.hover.kind == vhPinToggle, ui.pinned)
 
-  # Left section container (Stream Deck or MIDI Mixer).
-  let leftBox = rect(OuterPad, BodyTop, DeckAreaW + 16'f32, BodyHeight)
+  # Left section: 12 regular Arduino MIDI buttons with labels.
+  let mixerBox = rect(MixerBoxX, BodyTop, MixerBoxW, BodyHeight)
   ctx.fillStyle = ColorSectionBg
-  ctx.fillRoundedRect(leftBox, 12'f32)
+  ctx.fillRoundedRect(mixerBox, 12'f32)
   ctx.strokeStyle = ColorSectionBorder
   ctx.lineWidth = 1.5'f32
-  ctx.strokeRoundedRect(leftBox, 12'f32)
+  ctx.strokeRoundedRect(mixerBox, 12'f32)
 
-  case ui.tab
-  of vtDeck:
-    for index in 0..<DeckKeyCount:
+  for row in 0..<MixerRows:
+    for col in 0..<MixerCols:
       let
-        bounds = deckTileRect(index)
-        hovered = ui.hover.kind == vhDeckKey and ui.hover.index == index + 1
-        lit = deckLit[index]
+        note = ButtonGrid[row][col]
+        bounds = mixerTileRect(row, col)
+        hovered = ui.hover.kind == vhMixerButton and ui.hover.index == note
+        lit = mixerLit[note - 1]
+        label = catalog{"buttons"}{note - 1}{"label"}.getStr(UnassignedTitle)
+        unassigned = label.len == 0 or label == UnassignedTitle
       ctx.fillStyle =
         if lit: ColorTileActive
         elif hovered: ColorTileHover
+        elif unassigned: ColorTileDim
         else: ColorTileBg
-      ctx.fillRoundedRect(bounds, 12'f32)
-      let tileImg = ui.loadTileImage(deckPaths[index])
-      if not tileImg.isNil:
-        let
-          inset = 5'f32
-          inner = bounds.w - inset * 2
-          sx = inner / tileImg.width.float32
-          sy = inner / tileImg.height.float32
-        ui.canvas.draw(tileImg, translate(vec2(bounds.x + inset, bounds.y + inset)) * scale(vec2(sx, sy)))
-      else:
-        let numFont = ui.makeFont(24'f32, if lit: ColorTextDark else: ColorMuted)
-        ui.canvas.fillText(numFont, $(index + 1),
-          transform = translate(vec2(bounds.x, bounds.y)),
-          bounds = vec2(bounds.w, bounds.h), hAlign = CenterAlign, vAlign = MiddleAlign)
-      if hovered or lit:
-        ctx.strokeStyle = if lit: ColorCursorActive else: ColorAccentStrong
-        ctx.lineWidth = 3.0'f32
-        ctx.strokeRoundedRect(bounds, 12'f32)
-      else:
-        ctx.strokeStyle = ColorSectionBorder
-        ctx.lineWidth = 1.5'f32
-        ctx.strokeRoundedRect(bounds, 12'f32)
-  of vtMixer:
-    for row in 0..<MixerRows:
-      for col in 0..<MixerCols:
-        let
-          note = ButtonGrid[row][col]
-          bounds = mixerTileRect(row, col)
-          hovered = ui.hover.kind == vhMixerButton and ui.hover.index == note
-          lit = mixerLit[note - 1]
-          label = catalog{"buttons"}{note - 1}{"label"}.getStr("Note " & $note)
-        ctx.fillStyle =
-          if lit: ColorTileActive
-          elif hovered: ColorTileHover
-          else: ColorTileBg
-        ctx.fillRoundedRect(bounds, 10'f32)
-        ctx.strokeStyle =
-          if lit: ColorCursorActive
-          elif hovered: ColorAccentStrong
-          else: ColorSectionBorder
-        ctx.lineWidth = if hovered or lit: 2.5'f32 else: 1.5'f32
-        ctx.strokeRoundedRect(bounds, 10'f32)
-        let
-          noteFont = ui.makeFont(12'f32, if lit: ColorTextDark else: ColorMuted)
-          labelFont = ui.makeFont(16'f32, if lit: ColorTextDark else: ColorText)
-        ui.canvas.fillText(noteFont, "NOTE " & $note,
-          transform = translate(vec2(bounds.x + 10'f32, bounds.y + 8'f32)),
-          bounds = vec2(bounds.w - 20'f32, 18'f32), hAlign = LeftAlign, vAlign = TopAlign)
-        ui.canvas.fillText(labelFont, label,
-          transform = translate(vec2(bounds.x + 10'f32, bounds.y + 30'f32)),
-          bounds = vec2(bounds.w - 20'f32, bounds.h - 38'f32), hAlign = LeftAlign, vAlign = MiddleAlign)
+      ctx.fillRoundedRect(bounds, 10'f32)
+      ctx.strokeStyle =
+        if lit: ColorCursorActive
+        elif hovered: ColorAccentStrong
+        elif unassigned: rgba(44, 50, 62, 190)
+        else: ColorAccent
+      ctx.lineWidth = if hovered or lit: 2.8'f32 else: 1.5'f32
+      ctx.strokeRoundedRect(bounds, 10'f32)
+      let
+        noteColor = if lit: ColorTextDark elif unassigned: ColorDimText else: ColorMuted
+        labelColor = if lit: ColorTextDark elif unassigned: ColorDimText else: ColorText
+        labelSize = if label.len > 10: 13.5'f32 else: 15.5'f32
+        noteFont = ui.makeFont(11.5'f32, noteColor)
+        labelFont = ui.makeFont(labelSize, labelColor)
+      ui.canvas.fillText(noteFont, "NOTE " & $note,
+        transform = translate(vec2(bounds.x + 8'f32, bounds.y + 8'f32)),
+        bounds = vec2(bounds.w - 16'f32, 18'f32), hAlign = LeftAlign, vAlign = TopAlign)
+      ui.canvas.fillText(labelFont, label,
+        transform = translate(vec2(bounds.x + 8'f32, bounds.y + 28'f32)),
+        bounds = vec2(bounds.w - 16'f32, bounds.h - 36'f32), hAlign = CenterAlign, vAlign = MiddleAlign)
 
-  # Right section container (4 PipeWire Faders).
-  let rightBox = rect(FaderAreaX - 6'f32, BodyTop, FaderAreaW + 14'f32, BodyHeight)
+  # Middle section: 4 PipeWire volume faders.
+  let faderBox = rect(FaderBoxX, BodyTop, FaderBoxW, BodyHeight)
   ctx.fillStyle = ColorSectionBg
-  ctx.fillRoundedRect(rightBox, 12'f32)
+  ctx.fillRoundedRect(faderBox, 12'f32)
   ctx.strokeStyle = ColorSectionBorder
   ctx.lineWidth = 1.5'f32
-  ctx.strokeRoundedRect(rightBox, 12'f32)
+  ctx.strokeRoundedRect(faderBox, 12'f32)
 
   for index in 0..<FaderCount:
     let
@@ -724,7 +686,7 @@ proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false,
     ctx.lineWidth = if dragging or hovered: 2.2'f32 else: 1.2'f32
     ctx.strokeRoundedRect(colRect, 10'f32)
 
-    let nameFont = ui.makeFont(12'f32, ColorText)
+    let nameFont = ui.makeFont(11.5'f32, ColorText)
     ui.canvas.fillText(nameFont, shortLabel,
       transform = translate(vec2(colRect.x + 2'f32, colRect.y + 4'f32)),
       bounds = vec2(colRect.w - 4'f32, 26'f32), hAlign = CenterAlign, vAlign = MiddleAlign)
@@ -737,7 +699,7 @@ proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false,
         frac = clamp(level.percent.float32 / 100.0'f32, 0.0'f32, 1.0'f32)
         fillH = max(frac * FaderTrackH, 4'f32)
         fillY = FaderTrackBottom - fillH
-        thumbW = min(colRect.w - 14'f32, 42'f32)
+        thumbW = min(colRect.w - 12'f32, 42'f32)
         thumbH = 14'f32
         thumbX = colRect.x + floor((colRect.w - thumbW) * 0.5'f32)
         thumbY = clamp(FaderTrackBottom - frac * FaderTrackH - thumbH * 0.5'f32,
@@ -749,10 +711,50 @@ proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false,
 
     let
       pctText = if level.known: $level.percent & "%" else: "--"
-      pctFont = ui.makeFont(13.5'f32, if dragging: ColorCursorActive else: ColorMuted)
+      pctFont = ui.makeFont(13'f32, if dragging: ColorCursorActive else: ColorMuted)
     ui.canvas.fillText(pctFont, pctText,
       transform = translate(vec2(colRect.x + 2'f32, FaderTrackBottom + 8'f32)),
       bounds = vec2(colRect.w - 4'f32, 26'f32), hAlign = CenterAlign, vAlign = MiddleAlign)
+
+  # Right section: 15 Stream Deck graphical buttons.
+  let deckBox = rect(DeckBoxX, BodyTop, DeckBoxW, BodyHeight)
+  ctx.fillStyle = ColorSectionBg
+  ctx.fillRoundedRect(deckBox, 12'f32)
+  ctx.strokeStyle = ColorSectionBorder
+  ctx.lineWidth = 1.5'f32
+  ctx.strokeRoundedRect(deckBox, 12'f32)
+
+  for index in 0..<DeckKeyCount:
+    let
+      bounds = deckTileRect(index)
+      hovered = ui.hover.kind == vhDeckKey and ui.hover.index == index + 1
+      lit = deckLit[index]
+    ctx.fillStyle =
+      if lit: ColorTileActive
+      elif hovered: ColorTileHover
+      else: ColorTileBg
+    ctx.fillRoundedRect(bounds, 12'f32)
+    let tileImg = ui.loadTileImage(deckPaths[index])
+    if not tileImg.isNil:
+      let
+        inset = 5'f32
+        inner = bounds.w - inset * 2
+        sx = inner / tileImg.width.float32
+        sy = inner / tileImg.height.float32
+      ui.canvas.draw(tileImg, translate(vec2(bounds.x + inset, bounds.y + inset)) * scale(vec2(sx, sy)))
+    else:
+      let numFont = ui.makeFont(24'f32, if lit: ColorTextDark else: ColorMuted)
+      ui.canvas.fillText(numFont, $(index + 1),
+        transform = translate(vec2(bounds.x, bounds.y)),
+        bounds = vec2(bounds.w, bounds.h), hAlign = CenterAlign, vAlign = MiddleAlign)
+    if hovered or lit:
+      ctx.strokeStyle = if lit: ColorCursorActive else: ColorAccentStrong
+      ctx.lineWidth = 3.0'f32
+      ctx.strokeRoundedRect(bounds, 12'f32)
+    else:
+      ctx.strokeStyle = ColorSectionBorder
+      ctx.lineWidth = 1.5'f32
+      ctx.strokeRoundedRect(bounds, 12'f32)
 
   # Inline laser cursor reticle is drawn only for static PNG smoke previews; live VR uses cursorOv.
   if drawInlineCursor and ui.cursorValid:

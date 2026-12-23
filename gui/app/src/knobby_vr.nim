@@ -30,8 +30,8 @@ const
   FaderSendIntervalMs = 40'i64
   PanelUploadMinIntervalMs = 33'i64
   VisibleAlphaThreshold = 0.05'f32
-  CurvatureWrist = 0.05'f32
-  CurvaturePinned = 0.12'f32
+  CurvatureWrist = 0.04'f32
+  CurvaturePinned = 0.08'f32
   CursorWidthIdleM = 0.013'f32
   CursorWidthActiveM = 0.018'f32
   VrConfigFilename = "vr.json"

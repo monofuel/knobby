@@ -26,9 +26,9 @@ type
     v*: float32
 
 const
-  WristPanelWidthM* = 0.24'f32
-  PinnedPanelWidthM* = 0.50'f32
-  PanelAspect* = 16.0'f32 / 9.0'f32
+  WristPanelWidthM* = 0.35'f32
+  PinnedPanelWidthM* = 0.68'f32
+  PanelAspect* = 1440.0'f32 / 540.0'f32
   PanelFadeStartDot* = 0.48'f32
   PanelFadeFullDot* = 0.72'f32
   GazeFadeStartDot* = 0.45'f32
@@ -122,7 +122,7 @@ proc wristLocalTransform*(side: WristSide): OvrMatrix34 =
   of wsLeftOuter:
     # Normal wristwatch-facing side (-X normal, -Y up); +0.110m on +Y sits cleanly below WayVR's watch.
     makeBasisMatrix(
-      vec3(-0.055'f32, 0.110'f32, 0.085'f32),
+      vec3(-0.055'f32, 0.110'f32, 0.065'f32),
       vec3(0.0'f32, 0.0'f32, -1.0'f32),
       vec3(0.0'f32, -1.0'f32, 0.0'f32),
       vec3(-1.0'f32, 0.0'f32, 0.0'f32)

@@ -93,8 +93,25 @@ suite "VR wrist panel math":
     check dot(beam.normal, normalize(vec3(0.0'f32, 1.6'f32, 0.0'f32) - beam.center)) > 0.8'f32
 
 suite "VR UI hit testing and rendering":
-  test "Deck keys, header pills, mixer tab, and fader drags emit expected events":
+  test "left mixer buttons, middle faders, right Deck keys, and header pills all work simultaneously":
     let ui = newVrUi(wsLeftOuter)
+    # Verify spatial ordering: mixer (left) < faders (middle) < Stream Deck (right).
+    check mixerTileRect(0, 3).x + mixerTileRect(0, 3).w < faderColumnRect(0).x
+    check faderColumnRect(3).x + faderColumnRect(3).w < deckTileRect(0).x
+
+    # Click a regular MIDI mixer button on the left (row 0, col 0 == note 12).
+    let mixerRect = mixerTileRect(0, 0)
+    let mixerHit = RayHit(
+      hit: true, inBounds: true, distance: 0.4'f32,
+      u: (mixerRect.x + mixerRect.w * 0.5'f32) / CanvasWidth.float32,
+      v: (mixerRect.y + mixerRect.h * 0.5'f32) / CanvasHeight.float32
+    )
+    let mixerEv = ui.updatePointer(mixerHit, triggerDown = true, timeMs = 50)
+    check mixerEv.kind == veMixerButton
+    check mixerEv.index == 12
+    discard ui.updatePointer(mixerHit, triggerDown = false, timeMs = 70)
+
+    # Click a Stream Deck key on the right.
     let tile = deckTileRect(6)
     let hit = RayHit(
       hit: true, inBounds: true, distance: 0.4'f32,
@@ -122,7 +139,7 @@ suite "VR UI hit testing and rendering":
     check ui.side == wsLeftInner
     discard ui.updatePointer(sideHit, triggerDown = false, timeMs = 220)
 
-    # Dragging fader 0 emits MIDI values and releases cleanly.
+    # Dragging fader 0 in the middle emits MIDI values and releases cleanly.
     let col = faderColumnRect(0)
     let topHit = RayHit(
       hit: true, inBounds: true, distance: 0.4'f32,
