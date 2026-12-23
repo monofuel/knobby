@@ -12,7 +12,7 @@
       obsAudioPlugin = pkgs.obs-studio-plugins.obs-pipewire-audio-capture;
       runtimeTools = with pkgs; [ alsa-utils pulseaudio pipewire wmctrl curl systemd procps ffmpeg-headless util-linux openssh ];
       graphics = with pkgs; [ xorg.libX11 xorg.libXres xorg.libXcursor xorg.libXrandr xorg.libXi
-        xorg.libXinerama xorg.libXext libGL dbus mesa util-linux.lib ];
+        xorg.libXinerama xorg.libXext libGL dbus mesa util-linux.lib vulkan-loader ];
       pins = builtins.filter (line: line != "")
         (pkgs.lib.splitString "\n" (builtins.readFile ./gui/app/nimby.lock));
       dependencies = map (line:
@@ -67,7 +67,8 @@
           makeWrapper "$out/libexec/knobby-overlay" "$out/bin/knobby-overlay" \
             --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath graphics}"
           makeWrapper "$out/libexec/knobby-vr" "$out/bin/knobby-vr" \
-            --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath graphics}:/run/opengl-driver/lib"
+            --prefix LD_LIBRARY_PATH : "/run/opengl-driver/lib:${pkgs.lib.makeLibraryPath graphics}" \
+            --set LIBGL_DRIVERS_PATH "/run/opengl-driver/lib/dri:${pkgs.mesa}/lib/dri"
           makeWrapper "$out/libexec/knobby-assets" "$out/bin/knobby-assets" \
             --prefix PATH : "${pkgs.lib.makeBinPath [pkgs.ffmpeg-headless]}"
           makeWrapper "$out/libexec/knobby-spotify" "$out/bin/knobby-spotify" \
@@ -128,10 +129,11 @@
           zenity
         ];
 
-        LD_LIBRARY_PATH = "${pkgs.lib.makeLibraryPath (with pkgs; [
+        LD_LIBRARY_PATH = "/run/opengl-driver/lib:${pkgs.lib.makeLibraryPath (with pkgs; [
           xorg.libX11 xorg.libXres xorg.libXcursor xorg.libXrandr xorg.libXi
-          xorg.libXinerama xorg.libXtst xorg.libXext libGL dbus mesa util-linux.lib
-        ])}:/run/opengl-driver/lib";
+          xorg.libXinerama xorg.libXtst xorg.libXext libGL dbus mesa util-linux.lib vulkan-loader
+        ])}";
+        LIBGL_DRIVERS_PATH = "/run/opengl-driver/lib/dri:${pkgs.mesa}/lib/dri";
 
         shellHook = ''
           echo "knobby dev shell ready"

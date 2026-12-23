@@ -11,6 +11,11 @@ type
   OvrVector3* = object
     v*: array[3, float32]
 
+  OvrTexture* = object
+    handle*: pointer
+    textureType*: int32
+    colorSpace*: int32
+
   OvrTextureBounds* = object
     uMin*: float32
     vMin*: float32
@@ -81,6 +86,7 @@ const
   OvrAppOverlay* = 2'i32
   OvrOriginSeated* = 0'i32
   OvrOriginStanding* = 1'i32
+  OvrTextureOpenGl* = 1'i32
   OvrColorSpaceAuto* = 0'i32
   OvrColorSpaceGamma* = 1'i32
   OvrColorSpaceLinear* = 2'i32
@@ -120,6 +126,7 @@ const
   OvSlotHideOverlay = 44
   OvSlotIsOverlayVisible = 45
   OvSlotWaitFrameSync = 47
+  OvSlotSetOverlayTexture = 60
   OvSlotClearOverlayTexture = 61
   OvSlotSetOverlayRaw = 62
 
@@ -150,6 +157,7 @@ type
   OverlayHandleProc = proc (handle: VrOverlayHandle): int32 {.cdecl.}
   OverlayBoolProc = proc (handle: VrOverlayHandle): bool {.cdecl.}
   WaitFrameSyncProc = proc (timeoutMs: uint32): int32 {.cdecl.}
+  SetOvTextureProc = proc (handle: VrOverlayHandle, tex: ptr OvrTexture): int32 {.cdecl.}
   SetOvRawProc = proc (handle: VrOverlayHandle, buf: pointer, w, h, bpp: uint32): int32 {.cdecl.}
 
 proc buttonMask*(buttonId: int): uint64 =
@@ -355,6 +363,16 @@ proc setTransformTrackedDevice*(ov: VrOverlay, deviceIndex: uint32, localMat: Ov
   let fn = cast[SetOvDevTransformProc](ov.ctx.ovTable[OvSlotSetOverlayTransformTrackedDeviceRelative])
   var m = localMat
   ov.ctx.checkOv(fn(ov.handle, deviceIndex, addr m), "SetOverlayTransformTrackedDeviceRelative")
+
+proc setTextureGl*(ov: VrOverlay, glTexId: uint32, colorSpace = OvrColorSpaceAuto) =
+  ## Submit a persistent OpenGL 2D texture handle directly to the SteamVR overlay compositor.
+  let fn = cast[SetOvTextureProc](ov.ctx.ovTable[OvSlotSetOverlayTexture])
+  var tex = OvrTexture(
+    handle: cast[pointer](uint(glTexId)),
+    textureType: OvrTextureOpenGl,
+    colorSpace: colorSpace
+  )
+  ov.ctx.checkOv(fn(ov.handle, addr tex), "SetOverlayTexture")
 
 proc setRawRgba*(ov: VrOverlay, pixels: pointer, width, height: uint32) =
   ## Submit a top-down CPU RGBA8 pixel buffer directly to the SteamVR overlay compositor.

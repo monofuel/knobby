@@ -23,9 +23,13 @@ proc replaceFile(source, destination: string): bool =
 
 proc writeLauncher(path, binary: string) =
   ## Retain the development shell's rooted runtime tools and libraries in a normal launcher.
-  writeFile(path & ".new", "#!/bin/sh\nexport PATH=" & quoteShell(getEnv("PATH")) &
-    "\nexport LD_LIBRARY_PATH=" & quoteShell(getEnv("LD_LIBRARY_PATH")) &
-    "\nexec " & quoteShell(binary) & " \"$@\"\n")
+  var script = "#!/bin/sh\nexport PATH=" & quoteShell(getEnv("PATH")) &
+    "\nexport LD_LIBRARY_PATH=" & quoteShell(getEnv("LD_LIBRARY_PATH"))
+  let driPath = getEnv("LIBGL_DRIVERS_PATH")
+  if driPath.len > 0:
+    script.add("\nexport LIBGL_DRIVERS_PATH=" & quoteShell(driPath))
+  script.add("\nexec " & quoteShell(binary) & " \"$@\"\n")
+  writeFile(path & ".new", script)
   setFilePermissions(path & ".new", {fpUserRead, fpUserWrite, fpUserExec, fpGroupRead, fpGroupExec, fpOthersRead, fpOthersExec})
   moveFile(path & ".new", path)
 

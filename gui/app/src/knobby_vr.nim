@@ -1,6 +1,6 @@
 import
   std/[atomics, json, locks, math, os, posix],
-  pixie, vmath,
+  opengl, pixie, vmath, windy,
   knobby/[actions, button_client, button_runtime, ipc, status],
   ./[observers, vr_openvr, vr_panel_math, vr_ui]
 
@@ -28,7 +28,7 @@ const
   HiddenSleepMs = 28
   FrameWaitTimeoutMs = 20'u32
   FaderSendIntervalMs = 40'i64
-  PanelUploadMinIntervalMs = 100'i64
+  PanelUploadMinIntervalMs = 33'i64
   VisibleAlphaThreshold = 0.05'f32
   CurvatureWrist = 0.05'f32
   CurvaturePinned = 0.12'f32
@@ -203,8 +203,48 @@ proc selectPointerRay(
     return (RayHit(), tracked.leftInput, lOrig, lDir, true)
   (RayHit(), tracked.rightInput, vec3(0, 0, 0), vec3(0, 0, -1), false)
 
+proc createGlTexture(width, height: int32, pixels: pointer): GLuint =
+  ## Allocate one RGBA8 OpenGL 2D texture and upload initial top-down pixel data.
+  glGenTextures(1, addr result)
+  glBindTexture(GL_TEXTURE_2D, result)
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR.GLint)
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR.GLint)
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE.GLint)
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE.GLint)
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+  glTexImage2D(
+    GL_TEXTURE_2D, 0, GL_RGBA8.GLint,
+    GLsizei(width), GLsizei(height),
+    0, GL_RGBA, GL_UNSIGNED_BYTE, pixels
+  )
+  glBindTexture(GL_TEXTURE_2D, 0)
+
+proc updateGlTexture(texId: GLuint, width, height: int32, pixels: pointer) =
+  ## Update an existing OpenGL 2D texture in place without reallocating GPU or IPC buffers.
+  glBindTexture(GL_TEXTURE_2D, texId)
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+  glTexSubImage2D(
+    GL_TEXTURE_2D, 0, 0, 0,
+    GLsizei(width), GLsizei(height),
+    GL_RGBA, GL_UNSIGNED_BYTE, pixels
+  )
+  glBindTexture(GL_TEXTURE_2D, 0)
+  glFlush()
+
 proc runSteamVrSession(ui: VrUi, once: bool) =
-  ## Own one active SteamVR overlay session until SteamVR exits or shutdown is requested.
+  ## Own one active SteamVR overlay session using persistent ping-pong OpenGL textures.
+  let window = newWindow(
+    "Knobby VR",
+    ivec2(16, 16),
+    style = WindowStyle.Undecorated,
+    visible = false,
+    vsync = false,
+    msaa = msaaDisabled
+  )
+  defer: window.close()
+  makeContextCurrent(window)
+  loadExtensions()
+
   let ctx = initVrOverlay()
   defer: ctx.shutdown()
 
@@ -217,29 +257,51 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
   let cursorOv = ctx.createOverlay(CursorOverlayKey, CursorOverlayName)
   defer: cursorOv.destroy()
 
+  # Allocate two ping-pong OpenGL textures for tear-free, flicker-free panel updates,
+  # plus static textures for the laser beam and reticle cursor.
+  var
+    panelTextures: array[2, GLuint]
+    laserTex: GLuint
+    cursorTex: GLuint
+  let
+    laserIdleImg = buildLaserTexture(active = false)
+    cursorImg = buildCursorTexture()
+  panelTextures[0] = createGlTexture(CanvasWidth.int32, CanvasHeight.int32, nil)
+  panelTextures[1] = createGlTexture(CanvasWidth.int32, CanvasHeight.int32, nil)
+  laserTex = createGlTexture(LaserTexWidth.int32, LaserTexHeight.int32, addr laserIdleImg.data[0])
+  cursorTex = createGlTexture(CursorTexSize.int32, CursorTexSize.int32, addr cursorImg.data[0])
+  glFlush()
+  defer:
+    try: ov.clearTexture()
+    except CatchableError: discard
+    try: laserOv.clearTexture()
+    except CatchableError: discard
+    try: cursorOv.clearTexture()
+    except CatchableError: discard
+    glDeleteTextures(2, addr panelTextures[0])
+    glDeleteTextures(1, addr laserTex)
+    glDeleteTextures(1, addr cursorTex)
+
+  # Top-down Pixie buffers load row 0 at OpenGL v=0; flip vMin=1, vMax=0 for upright OpenGL overlays.
   ov.setWidthMeters(WristPanelWidthM)
   ov.setTexelAspect(1.0'f32)
   ov.setCurvature(CurvatureWrist)
   ov.setSortOrder(0'u32)
   ov.setTextureColorSpace(OvrColorSpaceGamma)
-  ov.setTextureBounds(0.0'f32, 0.0'f32, 1.0'f32, 1.0'f32)
+  ov.setTextureBounds(0.0'f32, 1.0'f32, 1.0'f32, 0.0'f32)
   ov.setFlag(OvrFlagVisibleInDashboard, true)
   ov.setFlag(OvrFlagIsPremultiplied, true)
   ov.setFlag(OvrFlagNoBackside, true)
   ov.setAlpha(0.0'f32)
   ov.hide()
 
-  # Upload static laser and cursor textures exactly once to avoid SetOverlayRaw compositor churn.
-  let
-    laserIdleImg = buildLaserTexture(active = false)
-    cursorImg = buildCursorTexture()
   laserOv.setTexelAspect(1.0'f32)
   laserOv.setSortOrder(1'u32)
   laserOv.setTextureColorSpace(OvrColorSpaceGamma)
-  laserOv.setTextureBounds(0.0'f32, 0.0'f32, 1.0'f32, 1.0'f32)
+  laserOv.setTextureBounds(0.0'f32, 1.0'f32, 1.0'f32, 0.0'f32)
   laserOv.setFlag(OvrFlagVisibleInDashboard, true)
   laserOv.setFlag(OvrFlagIsPremultiplied, true)
-  laserOv.setRawRgba(addr laserIdleImg.data[0], LaserTexWidth.uint32, LaserTexHeight.uint32)
+  laserOv.setTextureGl(laserTex.uint32, OvrColorSpaceGamma)
   laserOv.setAlpha(0.82'f32)
   laserOv.hide()
 
@@ -247,10 +309,10 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
   cursorOv.setSortOrder(2'u32)
   cursorOv.setWidthMeters(CursorWidthIdleM)
   cursorOv.setTextureColorSpace(OvrColorSpaceGamma)
-  cursorOv.setTextureBounds(0.0'f32, 0.0'f32, 1.0'f32, 1.0'f32)
+  cursorOv.setTextureBounds(0.0'f32, 1.0'f32, 1.0'f32, 0.0'f32)
   cursorOv.setFlag(OvrFlagVisibleInDashboard, true)
   cursorOv.setFlag(OvrFlagIsPremultiplied, true)
-  cursorOv.setRawRgba(addr cursorImg.data[0], CursorTexSize.uint32, CursorTexSize.uint32)
+  cursorOv.setTextureGl(cursorTex.uint32, OvrColorSpaceGamma)
   cursorOv.setAlpha(0.95'f32)
   cursorOv.hide()
 
@@ -266,6 +328,7 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
     lastTriggerVisual = false
     uploadedOnce = false
     uploadDirty = true
+    nextPanelSlot = 0
     lastUploadMs = 0'i64
     loggedUploadError = false
     loggedFirstHit = false
@@ -276,7 +339,7 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
     lastPanelPose = pinnedPose
     hasPanelPose = false
 
-  stderr.writeLine("Knobby VR: attached to SteamVR (" & wristSideLabel(ui.side) & ").")
+  stderr.writeLine("Knobby VR: attached to SteamVR (" & wristSideLabel(ui.side) & ", OpenGL texture mode).")
 
   while not interrupted.load():
     let now = monotonicMs()
@@ -413,7 +476,10 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
         uploadDirty = true
       if uploadDirty and (not uploadedOnce or now - lastUploadMs >= PanelUploadMinIntervalMs):
         try:
-          ov.setRawRgba(addr ui.canvas.data[0], CanvasWidth.uint32, CanvasHeight.uint32)
+          let tex = panelTextures[nextPanelSlot]
+          updateGlTexture(tex, CanvasWidth.int32, CanvasHeight.int32, addr ui.canvas.data[0])
+          ov.setTextureGl(tex.uint32, OvrColorSpaceGamma)
+          nextPanelSlot = 1 - nextPanelSlot
           uploadedOnce = true
           uploadDirty = false
           lastUploadMs = now
