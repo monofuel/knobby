@@ -18,14 +18,16 @@ type
 const
   OverlayKey = "dev.monofuel.knobby.vr"
   OverlayName = "Knobby"
+  LaserOverlayKey = "dev.monofuel.knobby.vr.laser"
+  LaserOverlayName = "Knobby Laser"
   SteamVrWaitPollMs = 500
   SteamVrAttachDelayMs = 1500
   SteamVrRetryMs = 2000
   HiddenSleepMs = 28
   FrameWaitTimeoutMs = 20'u32
   FaderSendIntervalMs = 40'i64
-  VisibleAlphaThreshold = 0.04'f32
-  CurvatureWrist = 0.06'f32
+  VisibleAlphaThreshold = 0.05'f32
+  CurvatureWrist = 0.05'f32
   CurvaturePinned = 0.12'f32
   VrConfigFilename = "vr.json"
 
@@ -52,15 +54,15 @@ proc vrConfigPath(): string =
   base / "knobby" / VrConfigFilename
 
 proc loadSavedSide(): WristSide =
-  ## Load the user's saved wrist mount orientation, defaulting to left outer wrist.
+  ## Load the user's saved wrist mount orientation, defaulting to left inner wrist.
   let path = vrConfigPath()
   if not fileExists(path):
-    return wsLeftOuter
+    return wsLeftInner
   try:
     let node = parseFile(path)
     parseWristSide(node{"side"}.getStr())
   except CatchableError:
-    wsLeftOuter
+    wsLeftInner
 
 proc saveSide(side: WristSide) =
   ## Atomically persist the selected wrist orientation for future VR sessions.
@@ -161,34 +163,40 @@ proc selectPointerRay(
   pinned: bool,
   widthM: float32,
   allowMargin: bool
-): tuple[hit: RayHit, input: VrControllerInput] =
-  ## Select the opposite hand's pointer ray on the wrist, or whichever hand points at a pinned panel.
+): tuple[hit: RayHit, input: VrControllerInput, rayOrigin, rayDir: Vec3, hasRay: bool] =
+  ## Select the opposite hand's ergonomic aim ray on the wrist, or whichever hand points at a pinned panel.
   if not pinned:
     let
       ptrPose = if side.usesRightMount(): tracked.leftPose else: tracked.rightPose
       ptrInput = if side.usesRightMount(): tracked.leftInput else: tracked.rightInput
     if ptrPose.valid:
-      return (intersectPanelRay(ptrPose.pos, ptrPose.forward, panel, widthM, allowMargin = allowMargin), ptrInput)
-    return (RayHit(), ptrInput)
+      let (origin, dir) = controllerAimRay(ptrPose)
+      return (intersectPanelRay(origin, dir, panel, widthM, allowMargin = allowMargin),
+        ptrInput, origin, dir, true)
+    return (RayHit(), ptrInput, vec3(0, 0, 0), vec3(0, 0, -1), false)
 
-  let
-    rightHit =
-      if tracked.rightPose.valid:
-        intersectPanelRay(tracked.rightPose.pos, tracked.rightPose.forward, panel, widthM, allowMargin = allowMargin)
-      else: RayHit()
-    leftHit =
-      if tracked.leftPose.valid:
-        intersectPanelRay(tracked.leftPose.pos, tracked.leftPose.forward, panel, widthM, allowMargin = allowMargin)
-      else: RayHit()
+  var
+    rightHit, leftHit: RayHit
+    rOrig, rDir, lOrig, lDir: Vec3
+  if tracked.rightPose.valid:
+    (rOrig, rDir) = controllerAimRay(tracked.rightPose)
+    rightHit = intersectPanelRay(rOrig, rDir, panel, widthM, allowMargin = allowMargin)
+  if tracked.leftPose.valid:
+    (lOrig, lDir) = controllerAimRay(tracked.leftPose)
+    leftHit = intersectPanelRay(lOrig, lDir, panel, widthM, allowMargin = allowMargin)
   if rightHit.inBounds:
-    return (rightHit, tracked.rightInput)
+    return (rightHit, tracked.rightInput, rOrig, rDir, true)
   if leftHit.inBounds:
-    return (leftHit, tracked.leftInput)
+    return (leftHit, tracked.leftInput, lOrig, lDir, true)
   if rightHit.hit:
-    return (rightHit, tracked.rightInput)
+    return (rightHit, tracked.rightInput, rOrig, rDir, true)
   if leftHit.hit:
-    return (leftHit, tracked.leftInput)
-  (RayHit(), tracked.rightInput)
+    return (leftHit, tracked.leftInput, lOrig, lDir, true)
+  if tracked.rightPose.valid:
+    return (RayHit(), tracked.rightInput, rOrig, rDir, true)
+  if tracked.leftPose.valid:
+    return (RayHit(), tracked.leftInput, lOrig, lDir, true)
+  (RayHit(), tracked.rightInput, vec3(0, 0, 0), vec3(0, 0, -1), false)
 
 proc runSteamVrSession(ui: VrUi, once: bool) =
   ## Own one active SteamVR overlay session until SteamVR exits or shutdown is requested.
@@ -198,10 +206,13 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
   let ov = ctx.createOverlay(OverlayKey, OverlayName)
   defer: ov.destroy()
 
+  let laserOv = ctx.createOverlay(LaserOverlayKey, LaserOverlayName)
+  defer: laserOv.destroy()
+
   ov.setWidthMeters(WristPanelWidthM)
   ov.setTexelAspect(1.0'f32)
   ov.setCurvature(CurvatureWrist)
-  ov.setSortOrder(12'u32)
+  ov.setSortOrder(0'u32)
   ov.setTextureColorSpace(OvrColorSpaceGamma)
   ov.setTextureBounds(0.0'f32, 0.0'f32, 1.0'f32, 1.0'f32)
   ov.setFlag(OvrFlagVisibleInDashboard, true)
@@ -210,6 +221,19 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
   ov.setAlpha(0.0'f32)
   ov.hide()
 
+  let
+    laserIdleImg = buildLaserTexture(active = false)
+    laserActiveImg = buildLaserTexture(active = true)
+  laserOv.setTexelAspect(1.0'f32)
+  laserOv.setSortOrder(1'u32)
+  laserOv.setTextureColorSpace(OvrColorSpaceGamma)
+  laserOv.setTextureBounds(0.0'f32, 0.0'f32, 1.0'f32, 1.0'f32)
+  laserOv.setFlag(OvrFlagVisibleInDashboard, true)
+  laserOv.setFlag(OvrFlagIsPremultiplied, true)
+  laserOv.setRawRgba(addr laserIdleImg.data[0], LaserTexWidth.uint32, LaserTexHeight.uint32)
+  laserOv.setAlpha(0.88'f32)
+  laserOv.hide()
+
   var
     pinnedPose = makePinnedPanelPose(vec3(0.0'f32, 1.35'f32, -0.75'f32), VrDevicePose())
     attachedDevice = OvrInvalidDeviceIndex
@@ -217,7 +241,10 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
     attachedPinned = false
     lastAlpha = -1.0'f32
     overlayShown = false
+    laserShown = false
+    laserActiveUploaded = false
     uploadedOnce = false
+    loggedFirstHit = false
     lastProcessCheckMs = monotonicMs()
     lastPanelPose = pinnedPose
     hasPanelPose = false
@@ -274,21 +301,28 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
       shouldShow = panelValid and alpha >= VisibleAlphaThreshold
 
     if shouldShow:
-      let (hit, ptrInput) = selectPointerRay(tracked, panelPose, ui.side, ui.pinned, widthM,
-        allowMargin = ui.draggingFader >= 0)
+      let (hit, ptrInput, rayOrigin, rayDir, hasRay) = selectPointerRay(tracked, panelPose,
+        ui.side, ui.pinned, widthM, allowMargin = ui.draggingFader >= 0)
       let
         trigDown = triggerState(ptrInput, ui.triggerHeld)
         ev = ui.updatePointer(hit, trigDown, now)
+      if hit.inBounds and not loggedFirstHit:
+        loggedFirstHit = true
+        stderr.writeLine("Knobby VR: pointer ray active on panel.")
       case ev.kind
       of veDeckKey:
+        stderr.writeLine("Knobby VR: Deck key " & $ev.index)
         enqueueVrAction(VrAction(kind: vaDeckKey, index: ev.index))
       of veMixerButton:
+        stderr.writeLine("Knobby VR: Mixer note " & $ev.index)
         enqueueVrAction(VrAction(kind: vaMixerButton, index: ev.index))
       of veFader:
         enqueueVrAction(VrAction(kind: vaFader, index: ev.index, value: ev.value))
       of veSideCycle:
+        stderr.writeLine("Knobby VR: switched wrist side to " & wristSideLabel(ui.side))
         saveSide(ui.side)
       of vePinToggle:
+        stderr.writeLine("Knobby VR: " & (if ui.pinned: "pinned in space" else: "returned to wrist"))
         if ui.pinned:
           let anchor =
             if hasPanelPose: lastPanelPose.center
@@ -298,6 +332,37 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
           attachedPinned = false
       of veNone:
         discard
+
+      # Show a 3D laser beam whenever the pointer hand aims toward or hits the panel.
+      var showLaser = false
+      var laserEnd = rayOrigin + rayDir * LaserGuideLengthM
+      if hasRay:
+        if hit.hit:
+          showLaser = true
+          laserEnd = rayOrigin + rayDir * hit.distance
+        else:
+          let toPanel = panelPose.center - rayOrigin
+          if toPanel.length > 0.05'f32 and toPanel.length < 1.8'f32:
+            if dot(rayDir, normalize(toPanel)) >= LaserGuideConeDot:
+              showLaser = true
+              laserEnd = rayOrigin + rayDir * min(toPanel.length, LaserGuideLengthM)
+
+      if showLaser:
+        let
+          hmdPos = if tracked.hmd.valid: tracked.hmd.pos else: vec3(0.0'f32, 1.6'f32, 0.0'f32)
+          (laserMat, laserW) = makeLaserBeamTransform(rayOrigin, laserEnd, hmdPos)
+        if trigDown != laserActiveUploaded:
+          let img = if trigDown: laserActiveImg else: laserIdleImg
+          laserOv.setRawRgba(addr img.data[0], LaserTexWidth.uint32, LaserTexHeight.uint32)
+          laserActiveUploaded = trigDown
+        laserOv.setWidthMeters(laserW)
+        laserOv.setTransformAbsolute(laserMat, OvrOriginStanding)
+        if not laserShown:
+          laserOv.show()
+          laserShown = true
+      elif laserShown:
+        laserOv.hide()
+        laserShown = false
 
       let
         state = readState()
@@ -317,6 +382,9 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
         ui.draggingFader = -1
       ui.cursorValid = false
       ui.triggerHeld = false
+      if laserShown:
+        laserOv.hide()
+        laserShown = false
       if overlayShown:
         ov.hide()
         overlayShown = false

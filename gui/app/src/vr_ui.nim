@@ -63,6 +63,8 @@ type
 const
   CanvasWidth* = 960
   CanvasHeight* = 540
+  LaserTexWidth* = 16
+  LaserTexHeight* = 256
   OuterPad = 14'f32
   HeaderHeight = 52'f32
   HeaderGap = 12'f32
@@ -141,7 +143,7 @@ const
   ColorCursorInner = rgba(154, 244, 232, 255)
   ColorCursorActive = rgba(255, 218, 114, 255)
 
-proc newVrUi*(side = wsLeftOuter): VrUi =
+proc newVrUi*(side = wsLeftInner): VrUi =
   ## Initialize the offscreen Pixie canvas and font resources for the VR overlay.
   result = VrUi(
     canvas: newImage(CanvasWidth, CanvasHeight),
@@ -151,6 +153,34 @@ proc newVrUi*(side = wsLeftOuter): VrUi =
     draggingFader: -1,
     localFaderValues: [-1, -1, -1, -1]
   )
+
+proc buildLaserTexture*(active: bool): Image =
+  ## Build a premultiplied vertical laser beam texture (top = tip, bottom = controller) for 3D aiming.
+  result = newImage(LaserTexWidth, LaserTexHeight)
+  let
+    coreR = if active: 255'f32 else: 145'f32
+    coreG = if active: 222'f32 else: 245'f32
+    coreB = if active: 118'f32 else: 235'f32
+    centerX = (LaserTexWidth.float32 - 1.0'f32) * 0.5'f32
+  for y in 0..<LaserTexHeight:
+    let
+      # Fade gently near the controller base (bottom) and stay bright toward the tip (top).
+      vNorm = y.float32 / float32(LaserTexHeight - 1)
+      baseFade = clamp((1.0'f32 - vNorm) / 0.18'f32, 0.0'f32, 1.0'f32)
+      tipBoost = if y < 10: 1.0'f32 else: 0.0'f32
+    for x in 0..<LaserTexWidth:
+      let
+        dx = abs(x.float32 - centerX)
+        halfW = if y < 10: 3.6'f32 else: 2.2'f32
+        radial = clamp(1.0'f32 - dx / halfW, 0.0'f32, 1.0'f32)
+        alpha = clamp((radial * radial * 0.92'f32 + tipBoost * radial * 0.35'f32) * baseFade, 0.0'f32, 1.0'f32)
+        a8 = uint8(round(alpha * 255.0'f32))
+      result[x, y] = rgbx(
+        uint8(round(coreR * alpha)),
+        uint8(round(coreG * alpha)),
+        uint8(round(coreB * alpha)),
+        a8
+      )
 
 proc deckTileRect*(index: int): Rect =
   ## Return pixel bounds for zero-based Stream Deck key 0..14.

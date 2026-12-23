@@ -68,6 +68,29 @@ suite "VR wrist panel math":
       panel, widthM = 0.40'f32)
     check not backHit.hit
 
+  test "ergonomic aim ray pitches down from controller forward and laser beam faces HMD":
+    let pose = VrDevicePose(
+      valid: true, connected: true,
+      pos: vec3(0.2'f32, 1.1'f32, -0.3'f32),
+      right: vec3(1.0'f32, 0.0'f32, 0.0'f32),
+      up: vec3(0.0'f32, 1.0'f32, 0.0'f32),
+      forward: vec3(0.0'f32, 0.0'f32, -1.0'f32)
+    )
+    let (origin, dir) = controllerAimRay(pose)
+    check abs(dir.length - 1.0'f32) < 1e-4'f32
+    check dir.y < -0.45'f32
+    check (origin - pose.pos).length > 0.02'f32
+
+    let (laserMat, laserW) = makeLaserBeamTransform(
+      vec3(0.2'f32, 1.1'f32, -0.3'f32),
+      vec3(-0.1'f32, 1.1'f32, -0.4'f32),
+      vec3(0.0'f32, 1.6'f32, 0.0'f32)
+    )
+    let beam = matrixToPanelPose(laserMat)
+    check laserW > 0.01'f32
+    check (cross(beam.right, beam.up) - beam.normal).length < 1e-4'f32
+    check dot(beam.normal, normalize(vec3(0.0'f32, 1.6'f32, 0.0'f32) - beam.center)) > 0.8'f32
+
 suite "VR UI hit testing and rendering":
   test "Deck keys, header pills, mixer tab, and fader drags emit expected events":
     let ui = newVrUi(wsLeftOuter)
@@ -95,7 +118,7 @@ suite "VR UI hit testing and rendering":
     )
     let sideEv = ui.updatePointer(sideHit, triggerDown = true, timeMs = 200)
     check sideEv.kind == veSideCycle
-    check ui.side == wsLeftInner
+    check ui.side == wsLeftTop
     discard ui.updatePointer(sideHit, triggerDown = false, timeMs = 220)
 
     # Dragging fader 0 emits MIDI values and releases cleanly.

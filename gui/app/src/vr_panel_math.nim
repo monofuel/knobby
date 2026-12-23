@@ -26,38 +26,43 @@ type
     v*: float32
 
 const
-  WristPanelWidthM* = 0.28'f32
-  PinnedPanelWidthM* = 0.52'f32
+  WristPanelWidthM* = 0.24'f32
+  PinnedPanelWidthM* = 0.50'f32
   PanelAspect* = 16.0'f32 / 9.0'f32
-  PanelFadeStartDot* = 0.32'f32
-  PanelFadeFullDot* = 0.62'f32
-  GazeFadeStartDot* = 0.42'f32
-  GazeFadeFullDot* = 0.70'f32
-  WristMaxViewDistM* = 1.45'f32
+  PanelFadeStartDot* = 0.55'f32
+  PanelFadeFullDot* = 0.78'f32
+  GazeFadeStartDot* = 0.50'f32
+  GazeFadeFullDot* = 0.75'f32
+  WristMaxViewDistM* = 1.25'f32
   RayMinDistM* = 0.02'f32
   RayMaxDistM* = 2.60'f32
   DragMarginUv* = 0.25'f32
-  TriggerPressThreshold* = 0.65'f32
-  TriggerReleaseThreshold* = 0.40'f32
+  TriggerPressThreshold* = 0.55'f32
+  TriggerReleaseThreshold* = 0.35'f32
+  AimPitchDownRad* = 30.0'f32 * PI.float32 / 180.0'f32
+  AimOriginForwardOffsetM* = 0.035'f32
+  LaserTextureAspect* = 16.0'f32
+  LaserGuideLengthM* = 0.48'f32
+  LaserGuideConeDot* = 0.35'f32
 
 proc parseWristSide*(value: string): WristSide =
-  ## Parse a saved or CLI wrist side name, defaulting to left outer wrist.
+  ## Parse a saved or CLI wrist side name, defaulting to left inner wrist (opposite WayVR's watch).
   case value.strip().toLowerAscii()
-  of "outer", "left-outer": wsLeftOuter
   of "inner", "left-inner": wsLeftInner
+  of "outer", "left-outer": wsLeftOuter
   of "top", "left-top": wsLeftTop
   of "bottom", "left-bottom": wsLeftBottom
   of "right", "right-outer": wsRightOuter
-  else: wsLeftOuter
+  else: wsLeftInner
 
 proc nextWristSide*(side: WristSide): WristSide =
   ## Cycle through wrist mount orientations so the user can dial in the exact opposite side in VR.
   case side
-  of wsLeftOuter: wsLeftInner
-  of wsLeftInner: wsLeftTop
+  of wsLeftInner: wsLeftOuter
+  of wsLeftOuter: wsLeftTop
   of wsLeftTop: wsLeftBottom
   of wsLeftBottom: wsRightOuter
-  of wsRightOuter: wsLeftOuter
+  of wsRightOuter: wsLeftInner
 
 proc wristSideLabel*(side: WristSide): string =
   ## Return a short UI badge label describing the active wrist orientation.
@@ -114,37 +119,37 @@ proc wristLocalTransform*(side: WristSide): OvrMatrix34 =
   ## Build the controller-relative transform placing Knobby cleanly beside the wrist.
   ## Each orientation forms a right-handed basis where cross(right, up) == normal (+Z).
   case side
-  of wsLeftOuter:
-    makeBasisMatrix(
-      vec3(-0.075'f32, -0.015'f32, 0.085'f32),
-      vec3(0.0'f32, 0.0'f32, -1.0'f32),
-      vec3(0.0'f32, -1.0'f32, 0.0'f32),
-      vec3(-1.0'f32, 0.0'f32, 0.0'f32)
-    )
   of wsLeftInner:
     makeBasisMatrix(
-      vec3(0.075'f32, 0.015'f32, 0.085'f32),
+      vec3(0.085'f32, 0.020'f32, 0.095'f32),
       vec3(0.0'f32, 0.0'f32, -1.0'f32),
       vec3(0.0'f32, 1.0'f32, 0.0'f32),
       vec3(1.0'f32, 0.0'f32, 0.0'f32)
     )
+  of wsLeftOuter:
+    makeBasisMatrix(
+      vec3(-0.085'f32, -0.020'f32, 0.095'f32),
+      vec3(0.0'f32, 0.0'f32, -1.0'f32),
+      vec3(0.0'f32, -1.0'f32, 0.0'f32),
+      vec3(-1.0'f32, 0.0'f32, 0.0'f32)
+    )
   of wsLeftTop:
     makeBasisMatrix(
-      vec3(0.0'f32, 0.095'f32, 0.085'f32),
+      vec3(0.0'f32, 0.105'f32, 0.095'f32),
       vec3(0.0'f32, 0.0'f32, -1.0'f32),
       vec3(-1.0'f32, 0.0'f32, 0.0'f32),
       vec3(0.0'f32, 1.0'f32, 0.0'f32)
     )
   of wsLeftBottom:
     makeBasisMatrix(
-      vec3(0.0'f32, -0.095'f32, 0.085'f32),
+      vec3(0.0'f32, -0.105'f32, 0.095'f32),
       vec3(0.0'f32, 0.0'f32, -1.0'f32),
       vec3(1.0'f32, 0.0'f32, 0.0'f32),
       vec3(0.0'f32, -1.0'f32, 0.0'f32)
     )
   of wsRightOuter:
     makeBasisMatrix(
-      vec3(0.075'f32, -0.015'f32, 0.085'f32),
+      vec3(0.085'f32, -0.020'f32, 0.095'f32),
       vec3(0.0'f32, 0.0'f32, 1.0'f32),
       vec3(0.0'f32, -1.0'f32, 0.0'f32),
       vec3(1.0'f32, 0.0'f32, 0.0'f32)
@@ -228,9 +233,35 @@ proc intersectPanelRay*(
   result.inBounds = u >= 0.0'f32 and u <= 1.0'f32 and v >= 0.0'f32 and v <= 1.0'f32
   result.hit = u >= -margin and u <= 1.0'f32 + margin and v >= -margin and v <= 1.0'f32 + margin
 
+proc controllerAimRay*(pose: VrDevicePose): tuple[origin, dir: Vec3] =
+  ## Compute a natural ergonomic laser pointer ray pitched downward from OpenVR's grip forward axis.
+  let
+    fwd = normalize(pose.forward)
+    upAxis = normalize(pose.up)
+    aimDir = normalize(fwd * cos(AimPitchDownRad) - upAxis * sin(AimPitchDownRad))
+  (pose.pos + aimDir * AimOriginForwardOffsetM, aimDir)
+
+proc makeLaserBeamTransform*(startPos, endPos, hmdPos: Vec3): tuple[matrix: OvrMatrix34, widthM: float32] =
+  ## Build a billboarded 3D laser beam overlay quad spanning startPos to endPos facing the headset.
+  let
+    delta = endPos - startPos
+    lengthM = max(delta.length, 0.02'f32)
+    beamDir = delta / lengthM
+    midPos = (startPos + endPos) * 0.5'f32
+    toHmd = hmdPos - midPos
+    viewDir = if toHmd.length > 0.05'f32: normalize(toHmd) else: vec3(0.0'f32, 0.0'f32, 1.0'f32)
+  var rightAxis = cross(beamDir, viewDir)
+  if rightAxis.length < 0.05'f32:
+    rightAxis = cross(beamDir, vec3(0.0'f32, 1.0'f32, 0.0'f32))
+  if rightAxis.length < 0.05'f32:
+    rightAxis = vec3(1.0'f32, 0.0'f32, 0.0'f32)
+  rightAxis = normalize(rightAxis)
+  let normalAxis = normalize(cross(rightAxis, beamDir))
+  (makeBasisMatrix(midPos, rightAxis, beamDir, normalAxis), lengthM / LaserTextureAspect)
+
 proc triggerState*(input: VrControllerInput, wasDown: bool): bool =
-  ## Apply hysteresis to the controller analog trigger and digital trigger button.
-  if input.isButtonDown(OvrButtonTrigger):
+  ## Apply hysteresis to the controller analog trigger, digital trigger, or primary A/X click button.
+  if input.isButtonDown(OvrButtonTrigger) or input.isButtonDown(OvrButtonA):
     return true
   if wasDown:
     input.trigger >= TriggerReleaseThreshold
