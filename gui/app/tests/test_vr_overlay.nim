@@ -146,12 +146,28 @@ suite "VR UI hit testing and rendering":
     discard ui.updatePointer(botHit, triggerDown = false, timeMs = 360)
     check ui.draggingFader == -1
 
-  test "headless Pixie render produces non-empty RGBA canvas":
+  test "headless Pixie render produces non-empty RGBA canvas and ignores live cursor motion":
     let
       ui = newVrUi(wsLeftOuter)
       state = previewState()
     check ui.renderFrame(state, timeMs = 500, force = true)
     check not ui.renderFrame(state, timeMs = 500, force = false)
+    let tile = deckTileRect(6)
+    let hitA = RayHit(
+      hit: true, inBounds: true, distance: 0.4'f32,
+      u: (tile.x + 12.0'f32) / CanvasWidth.float32,
+      v: (tile.y + 12.0'f32) / CanvasHeight.float32
+    )
+    let hitB = RayHit(
+      hit: true, inBounds: true, distance: 0.4'f32,
+      u: (tile.x + 60.0'f32) / CanvasWidth.float32,
+      v: (tile.y + 60.0'f32) / CanvasHeight.float32
+    )
+    discard ui.updatePointer(hitA, triggerDown = false, timeMs = 520)
+    check ui.renderFrame(state, timeMs = 520, force = false)
+    # Moving cursor within the same tile must not redraw the panel or spam SetOverlayRaw.
+    discard ui.updatePointer(hitB, triggerDown = false, timeMs = 540)
+    check not ui.renderFrame(state, timeMs = 540, force = false)
     var opaquePixels = 0
     for pixel in ui.canvas.data:
       if pixel.a > 200'u8:

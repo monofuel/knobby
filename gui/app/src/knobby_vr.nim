@@ -20,15 +20,20 @@ const
   OverlayName = "Knobby"
   LaserOverlayKey = "dev.monofuel.knobby.vr.laser"
   LaserOverlayName = "Knobby Laser"
+  CursorOverlayKey = "dev.monofuel.knobby.vr.cursor"
+  CursorOverlayName = "Knobby Cursor"
   SteamVrWaitPollMs = 500
   SteamVrAttachDelayMs = 1500
   SteamVrRetryMs = 2000
   HiddenSleepMs = 28
   FrameWaitTimeoutMs = 20'u32
   FaderSendIntervalMs = 40'i64
+  PanelUploadMinIntervalMs = 100'i64
   VisibleAlphaThreshold = 0.05'f32
   CurvatureWrist = 0.05'f32
   CurvaturePinned = 0.12'f32
+  CursorWidthIdleM = 0.013'f32
+  CursorWidthActiveM = 0.018'f32
   VrConfigFilename = "vr.json"
 
 var
@@ -209,6 +214,9 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
   let laserOv = ctx.createOverlay(LaserOverlayKey, LaserOverlayName)
   defer: laserOv.destroy()
 
+  let cursorOv = ctx.createOverlay(CursorOverlayKey, CursorOverlayName)
+  defer: cursorOv.destroy()
+
   ov.setWidthMeters(WristPanelWidthM)
   ov.setTexelAspect(1.0'f32)
   ov.setCurvature(CurvatureWrist)
@@ -221,9 +229,10 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
   ov.setAlpha(0.0'f32)
   ov.hide()
 
+  # Upload static laser and cursor textures exactly once to avoid SetOverlayRaw compositor churn.
   let
     laserIdleImg = buildLaserTexture(active = false)
-    laserActiveImg = buildLaserTexture(active = true)
+    cursorImg = buildCursorTexture()
   laserOv.setTexelAspect(1.0'f32)
   laserOv.setSortOrder(1'u32)
   laserOv.setTextureColorSpace(OvrColorSpaceGamma)
@@ -231,8 +240,19 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
   laserOv.setFlag(OvrFlagVisibleInDashboard, true)
   laserOv.setFlag(OvrFlagIsPremultiplied, true)
   laserOv.setRawRgba(addr laserIdleImg.data[0], LaserTexWidth.uint32, LaserTexHeight.uint32)
-  laserOv.setAlpha(0.88'f32)
+  laserOv.setAlpha(0.82'f32)
   laserOv.hide()
+
+  cursorOv.setTexelAspect(1.0'f32)
+  cursorOv.setSortOrder(2'u32)
+  cursorOv.setWidthMeters(CursorWidthIdleM)
+  cursorOv.setTextureColorSpace(OvrColorSpaceGamma)
+  cursorOv.setTextureBounds(0.0'f32, 0.0'f32, 1.0'f32, 1.0'f32)
+  cursorOv.setFlag(OvrFlagVisibleInDashboard, true)
+  cursorOv.setFlag(OvrFlagIsPremultiplied, true)
+  cursorOv.setRawRgba(addr cursorImg.data[0], CursorTexSize.uint32, CursorTexSize.uint32)
+  cursorOv.setAlpha(0.95'f32)
+  cursorOv.hide()
 
   var
     pinnedPose = makePinnedPanelPose(vec3(0.0'f32, 1.35'f32, -0.75'f32), VrDevicePose())
@@ -242,8 +262,12 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
     lastAlpha = -1.0'f32
     overlayShown = false
     laserShown = false
-    laserActiveUploaded = false
+    cursorShown = false
+    lastTriggerVisual = false
     uploadedOnce = false
+    uploadDirty = true
+    lastUploadMs = 0'i64
+    loggedUploadError = false
     loggedFirstHit = false
     lastProcessCheckMs = monotonicMs()
     lastGcMs = monotonicMs()
@@ -358,10 +382,10 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
         let
           hmdPos = if tracked.hmd.valid: tracked.hmd.pos else: vec3(0.0'f32, 1.6'f32, 0.0'f32)
           (laserMat, laserW) = makeLaserBeamTransform(rayOrigin, laserEnd, hmdPos)
-        if trigDown != laserActiveUploaded:
-          let img = if trigDown: laserActiveImg else: laserIdleImg
-          laserOv.setRawRgba(addr img.data[0], LaserTexWidth.uint32, LaserTexHeight.uint32)
-          laserActiveUploaded = trigDown
+        if trigDown != lastTriggerVisual:
+          laserOv.setAlpha(if trigDown: 1.0'f32 else: 0.78'f32)
+          cursorOv.setWidthMeters(if trigDown: CursorWidthActiveM else: CursorWidthIdleM)
+          lastTriggerVisual = trigDown
         laserOv.setWidthMeters(laserW)
         laserOv.setTransformAbsolute(laserMat, OvrOriginStanding)
         if not laserShown:
@@ -371,18 +395,38 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
         laserOv.hide()
         laserShown = false
 
+      if hasRay and hit.inBounds:
+        let hitPos = rayOrigin + rayDir * hit.distance
+        cursorOv.setTransformAbsolute(makeCursorTransform(hitPos, panelPose), OvrOriginStanding)
+        if not cursorShown:
+          cursorOv.show()
+          cursorShown = true
+      elif cursorShown:
+        cursorOv.hide()
+        cursorShown = false
+
       let currentSeq = stateGeneration()
       if currentSeq != cachedStateSeq:
         cachedState = readState()
         cachedStateSeq = currentSeq
-      let redrawn = ui.renderFrame(cachedState, now, force = not uploadedOnce)
-      if redrawn or not uploadedOnce:
-        ov.setRawRgba(addr ui.canvas.data[0], CanvasWidth.uint32, CanvasHeight.uint32)
-        uploadedOnce = true
+      if ui.renderFrame(cachedState, now, force = not uploadedOnce, drawInlineCursor = false):
+        uploadDirty = true
+      if uploadDirty and (not uploadedOnce or now - lastUploadMs >= PanelUploadMinIntervalMs):
+        try:
+          ov.setRawRgba(addr ui.canvas.data[0], CanvasWidth.uint32, CanvasHeight.uint32)
+          uploadedOnce = true
+          uploadDirty = false
+          lastUploadMs = now
+          loggedUploadError = false
+        except VrOverlayError as err:
+          lastUploadMs = now
+          if not loggedUploadError:
+            stderr.writeLine("Knobby VR: transient panel upload skipped (" & err.msg & ")")
+            loggedUploadError = true
       if abs(alpha - lastAlpha) > 0.015'f32:
         ov.setAlpha(alpha)
         lastAlpha = alpha
-      if not overlayShown:
+      if uploadedOnce and not overlayShown:
         ov.show()
         overlayShown = true
       ctx.waitFrameSync(FrameWaitTimeoutMs)
@@ -391,6 +435,9 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
         ui.draggingFader = -1
       ui.cursorValid = false
       ui.triggerHeld = false
+      if cursorShown:
+        cursorOv.hide()
+        cursorShown = false
       if laserShown:
         laserOv.hide()
         laserShown = false
@@ -427,7 +474,7 @@ proc runSmoke(path: string, side: WristSide, useLive = false) =
       raise newException(IOError, "Timed out waiting for live Knobby daemon state.")
   let hit = RayHit(hit: true, inBounds: true, distance: 0.45'f32, u: 0.28'f32, v: 0.56'f32)
   discard ui.updatePointer(hit, triggerDown = false, timeMs = 1000'i64)
-  discard ui.renderFrame(state, timeMs = 1000'i64, force = true)
+  discard ui.renderFrame(state, timeMs = 1000'i64, force = true, drawInlineCursor = true)
   createDir(path.parentDir())
   ui.canvas.writeFile(path)
   echo "Wrote VR smoke render to " & path

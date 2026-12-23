@@ -65,6 +65,7 @@ const
   CanvasHeight* = 540
   LaserTexWidth* = 16
   LaserTexHeight* = 256
+  CursorTexSize* = 32
   OuterPad = 14'f32
   HeaderHeight = 52'f32
   HeaderGap = 12'f32
@@ -153,6 +154,34 @@ proc newVrUi*(side = wsLeftOuter): VrUi =
     draggingFader: -1,
     localFaderValues: [-1, -1, -1, -1]
   )
+
+proc buildCursorTexture*(): Image =
+  ## Build a static premultiplied 32x32 glowing reticle texture positioned at 90Hz via overlay transform.
+  result = newImage(CursorTexSize, CursorTexSize)
+  let
+    center = (CursorTexSize.float32 - 1.0'f32) * 0.5'f32
+    outerR = 13.5'f32
+    innerR = 8.5'f32
+  for y in 0..<CursorTexSize:
+    for x in 0..<CursorTexSize:
+      let
+        dx = x.float32 - center
+        dy = y.float32 - center
+        dist = sqrt(dx * dx + dy * dy)
+      if dist <= outerR:
+        let
+          edgeAlpha = clamp((outerR - dist) / 1.8'f32, 0.0'f32, 1.0'f32)
+          innerMix = clamp((innerR - dist) / 1.5'f32, 0.0'f32, 1.0'f32)
+          r = 22.0'f32 * (1.0'f32 - innerMix) + 160.0'f32 * innerMix
+          g = 28.0'f32 * (1.0'f32 - innerMix) + 248.0'f32 * innerMix
+          b = 36.0'f32 * (1.0'f32 - innerMix) + 238.0'f32 * innerMix
+          a = edgeAlpha * (0.86'f32 + 0.14'f32 * innerMix)
+        result[x, y] = rgbx(
+          uint8(round(r * a)),
+          uint8(round(g * a)),
+          uint8(round(b * a)),
+          uint8(round(a * 255.0'f32))
+        )
 
 proc buildLaserTexture*(active: bool): Image =
   ## Build a premultiplied vertical laser beam texture (top = tip, bottom = controller) for 3D aiming.
@@ -486,8 +515,10 @@ proc drawPill(ui: VrUi, ctx: Context, bounds: Rect, label: string, hovered, acti
   ui.canvas.fillText(font, label, transform = translate(vec2(bounds.x, bounds.y)),
     bounds = vec2(bounds.w, bounds.h), hAlign = CenterAlign, vAlign = MiddleAlign)
 
-proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false): bool =
+proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false,
+    drawInlineCursor = false): bool =
   ## Render the full VR panel onto ui.canvas when any visible element changed; return true if redrawn.
+  ## Live VR renders the cursor via a separate zero-upload overlay so moving the laser never triggers SetOverlayRaw.
   ui.ensureManifest(state)
 
   var
@@ -526,11 +557,11 @@ proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false): b
 
   let
     catalog = if connected and not state.snapshot.catalog.isNil: state.snapshot.catalog else: bindingCatalog()
-    cx = if ui.cursorValid: int(round(ui.cursorX)) else: -1
-    cy = if ui.cursorValid: int(round(ui.cursorY)) else: -1
+    cx = if drawInlineCursor and ui.cursorValid: int(round(ui.cursorX)) else: -1
+    cy = if drawInlineCursor and ui.cursorValid: int(round(ui.cursorY)) else: -1
   var sig = $ord(ui.tab) & "|" & $ord(ui.side) & "|" & $ui.pinned & "|" & $connected & "|" &
     deckMenu & "|" & deckDrawer & "|" & mixerMenu & "|" & $ord(ui.hover.kind) & ":" &
-    $ui.hover.index & "|" & $cx & "," & $cy & "|" & $ui.triggerHeld & "|" & $ui.draggingFader
+    $ui.hover.index & "|" & $cx & "," & $cy & "|" & $ui.draggingFader
   for index in 0..<FaderCount:
     sig.add("|f" & $faderDisplay[index].known & ":" & $faderDisplay[index].percent)
   if ui.tab == vtDeck:
@@ -723,8 +754,8 @@ proc renderFrame*(ui: VrUi, state: ViewerState, timeMs: int64, force = false): b
       transform = translate(vec2(colRect.x + 2'f32, FaderTrackBottom + 8'f32)),
       bounds = vec2(colRect.w - 4'f32, 26'f32), hAlign = CenterAlign, vAlign = MiddleAlign)
 
-  # Laser cursor reticle when pointer ray hits the panel.
-  if ui.cursorValid:
+  # Inline laser cursor reticle is drawn only for static PNG smoke previews; live VR uses cursorOv.
+  if drawInlineCursor and ui.cursorValid:
     let
       pos = vec2(ui.cursorX, ui.cursorY)
       radius = if ui.triggerHeld: 9.0'f32 else: 7.0'f32

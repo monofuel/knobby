@@ -242,6 +242,10 @@ proc controllerAimRay*(pose: VrDevicePose): tuple[origin, dir: Vec3] =
     aimDir = normalize(fwd * cos(AimPitchDownRad) - upAxis * sin(AimPitchDownRad))
   (pose.pos + aimDir * AimOriginForwardOffsetM, aimDir)
 
+proc makeCursorTransform*(hitPos: Vec3, panel: PanelPose): OvrMatrix34 =
+  ## Place a flat reticle overlay 2mm in front of the panel surface at the exact ray hit point.
+  makeBasisMatrix(hitPos + panel.normal * 0.002'f32, panel.right, panel.up, panel.normal)
+
 proc makeLaserBeamTransform*(startPos, endPos, hmdPos: Vec3): tuple[matrix: OvrMatrix34, widthM: float32] =
   ## Build a billboarded 3D laser beam overlay quad spanning startPos to endPos facing the headset.
   let
