@@ -1,0 +1,449 @@
+import
+  std/[atomics, json, locks, math, os, posix],
+  pixie, vmath,
+  knobby/[actions, button_client, button_runtime, ipc, status],
+  ./[observers, vr_openvr, vr_panel_math, vr_ui]
+
+type
+  VrActionKind = enum
+    vaDeckKey
+    vaMixerButton
+    vaFader
+
+  VrAction = object
+    kind: VrActionKind
+    index: int
+    value: int
+
+const
+  OverlayKey = "dev.monofuel.knobby.vr"
+  OverlayName = "Knobby"
+  SteamVrWaitPollMs = 500
+  SteamVrAttachDelayMs = 1500
+  SteamVrRetryMs = 2000
+  HiddenSleepMs = 28
+  FrameWaitTimeoutMs = 20'u32
+  FaderSendIntervalMs = 40'i64
+  VisibleAlphaThreshold = 0.04'f32
+  CurvatureWrist = 0.06'f32
+  CurvaturePinned = 0.12'f32
+  VrConfigFilename = "vr.json"
+
+var
+  interrupted: Atomic[bool]
+  actionWorkerStop: Atomic[bool]
+  actionLock: Lock
+  actionCond: Cond
+  pendingButtons: seq[VrAction]
+  pendingFaders: array[4, int] = [-1, -1, -1, -1]
+  actionThread: Thread[void]
+
+initLock(actionLock)
+initCond(actionCond)
+
+proc requestStop() {.noconv.} =
+  ## Ask the main VR loop to shut down cleanly on SIGINT or SIGTERM.
+  interrupted.store(true)
+
+proc vrConfigPath(): string =
+  ## Locate Knobby's persistent VR overlay preferences under XDG_CONFIG_HOME.
+  let root = getEnv("XDG_CONFIG_HOME")
+  let base = if root.len > 0: root else: getHomeDir() / ".config"
+  base / "knobby" / VrConfigFilename
+
+proc loadSavedSide(): WristSide =
+  ## Load the user's saved wrist mount orientation, defaulting to left outer wrist.
+  let path = vrConfigPath()
+  if not fileExists(path):
+    return wsLeftOuter
+  try:
+    let node = parseFile(path)
+    parseWristSide(node{"side"}.getStr())
+  except CatchableError:
+    wsLeftOuter
+
+proc saveSide(side: WristSide) =
+  ## Atomically persist the selected wrist orientation for future VR sessions.
+  let path = vrConfigPath()
+  try:
+    createDir(path.parentDir())
+    let tmp = path & ".tmp"
+    writeFile(tmp, $(%*{"side": $side}) & "\n")
+    moveFile(tmp, path)
+  except CatchableError as error:
+    stderr.writeLine("Knobby VR: failed saving preferences: " & error.msg)
+
+proc enqueueVrAction(action: VrAction) =
+  ## Queue a VR button press or coalesced fader move off the render thread.
+  {.cast(gcsafe).}:
+    withLock actionLock:
+      case action.kind
+      of vaDeckKey, vaMixerButton:
+        if pendingButtons.len < 32:
+          pendingButtons.add(action)
+      of vaFader:
+        if action.index in 0..3:
+          pendingFaders[action.index] = action.value
+      signal(actionCond)
+
+proc sendVrAction(action: VrAction) =
+  ## Deliver one virtual input request to the running Knobby daemon over daemon.sock.
+  try:
+    case action.kind
+    of vaDeckKey:
+      discard requestConfig(InputDeckRequest, %*{"key": action.index}, timeoutMs = 1500)
+    of vaMixerButton:
+      discard requestConfig(InputMixerRequest, %*{"note": action.index}, timeoutMs = 1500)
+    of vaFader:
+      discard requestConfig(InputFaderRequest, %*{"index": action.index, "value": action.value}, timeoutMs = 1500)
+  except CatchableError as error:
+    stderr.writeLine("Knobby VR input failed: " & error.msg)
+
+proc actionLoop() {.thread.} =
+  ## Dispatch queued VR button presses and rate-limited fader moves without stalling SteamVR frames.
+  var lastFaderSentMs: array[4, int64]
+  while not actionWorkerStop.load():
+    var
+      buttons: seq[VrAction]
+      faders: array[4, int] = [-1, -1, -1, -1]
+    {.cast(gcsafe).}:
+      withLock actionLock:
+        while not actionWorkerStop.load() and pendingButtons.len == 0 and
+            pendingFaders == [-1, -1, -1, -1]:
+          wait(actionCond, actionLock)
+        buttons = move(pendingButtons)
+        pendingButtons = @[]
+        faders = pendingFaders
+        pendingFaders = [-1, -1, -1, -1]
+    for btn in buttons:
+      sendVrAction(btn)
+    let now = monotonicMs()
+    var requeued = false
+    for index in 0..3:
+      if faders[index] >= 0:
+        if now - lastFaderSentMs[index] >= FaderSendIntervalMs or faders[index] in [0, 127]:
+          sendVrAction(VrAction(kind: vaFader, index: index, value: faders[index]))
+          lastFaderSentMs[index] = monotonicMs()
+        else:
+          {.cast(gcsafe).}:
+            withLock actionLock:
+              if pendingFaders[index] < 0:
+                pendingFaders[index] = faders[index]
+          requeued = true
+    if requeued and not actionWorkerStop.load():
+      sleep(15)
+
+proc startActionWorker() =
+  ## Start the background daemon-input sender thread.
+  actionWorkerStop.store(false)
+  createThread(actionThread, actionLoop)
+
+proc stopActionWorker() =
+  ## Wake and join the background daemon-input sender thread.
+  actionWorkerStop.store(true)
+  {.cast(gcsafe).}:
+    withLock actionLock:
+      signal(actionCond)
+  joinThread(actionThread)
+
+proc sleepInterruptible(ms: int) =
+  ## Sleep in short slices so SIGINT/SIGTERM stops the daemon promptly.
+  var remaining = ms
+  while remaining > 0 and not interrupted.load():
+    let step = min(remaining, 50)
+    sleep(step)
+    remaining -= step
+
+proc selectPointerRay(
+  tracked: VrTrackedSnapshot,
+  panel: PanelPose,
+  side: WristSide,
+  pinned: bool,
+  widthM: float32,
+  allowMargin: bool
+): tuple[hit: RayHit, input: VrControllerInput] =
+  ## Select the opposite hand's pointer ray on the wrist, or whichever hand points at a pinned panel.
+  if not pinned:
+    let
+      ptrPose = if side.usesRightMount(): tracked.leftPose else: tracked.rightPose
+      ptrInput = if side.usesRightMount(): tracked.leftInput else: tracked.rightInput
+    if ptrPose.valid:
+      return (intersectPanelRay(ptrPose.pos, ptrPose.forward, panel, widthM, allowMargin = allowMargin), ptrInput)
+    return (RayHit(), ptrInput)
+
+  let
+    rightHit =
+      if tracked.rightPose.valid:
+        intersectPanelRay(tracked.rightPose.pos, tracked.rightPose.forward, panel, widthM, allowMargin = allowMargin)
+      else: RayHit()
+    leftHit =
+      if tracked.leftPose.valid:
+        intersectPanelRay(tracked.leftPose.pos, tracked.leftPose.forward, panel, widthM, allowMargin = allowMargin)
+      else: RayHit()
+  if rightHit.inBounds:
+    return (rightHit, tracked.rightInput)
+  if leftHit.inBounds:
+    return (leftHit, tracked.leftInput)
+  if rightHit.hit:
+    return (rightHit, tracked.rightInput)
+  if leftHit.hit:
+    return (leftHit, tracked.leftInput)
+  (RayHit(), tracked.rightInput)
+
+proc runSteamVrSession(ui: VrUi, once: bool) =
+  ## Own one active SteamVR overlay session until SteamVR exits or shutdown is requested.
+  let ctx = initVrOverlay()
+  defer: ctx.shutdown()
+
+  let ov = ctx.createOverlay(OverlayKey, OverlayName)
+  defer: ov.destroy()
+
+  ov.setWidthMeters(WristPanelWidthM)
+  ov.setTexelAspect(1.0'f32)
+  ov.setCurvature(CurvatureWrist)
+  ov.setSortOrder(12'u32)
+  ov.setTextureColorSpace(OvrColorSpaceGamma)
+  ov.setTextureBounds(0.0'f32, 0.0'f32, 1.0'f32, 1.0'f32)
+  ov.setFlag(OvrFlagVisibleInDashboard, true)
+  ov.setFlag(OvrFlagIsPremultiplied, true)
+  ov.setFlag(OvrFlagNoBackside, true)
+  ov.setAlpha(0.0'f32)
+  ov.hide()
+
+  var
+    pinnedPose = makePinnedPanelPose(vec3(0.0'f32, 1.35'f32, -0.75'f32), VrDevicePose())
+    attachedDevice = OvrInvalidDeviceIndex
+    attachedSide = ui.side
+    attachedPinned = false
+    lastAlpha = -1.0'f32
+    overlayShown = false
+    uploadedOnce = false
+    lastProcessCheckMs = monotonicMs()
+    lastPanelPose = pinnedPose
+    hasPanelPose = false
+
+  stderr.writeLine("Knobby VR: attached to SteamVR (" & wristSideLabel(ui.side) & ").")
+
+  while not interrupted.load():
+    let now = monotonicMs()
+    if now - lastProcessCheckMs >= SteamVrWaitPollMs:
+      lastProcessCheckMs = now
+      if not isSteamVrRunning():
+        stderr.writeLine("Knobby VR: SteamVR exited; detaching overlay.")
+        break
+
+    let tracked = ctx.pollTrackedSnapshot(OvrOriginStanding)
+    let
+      mountIndex = if ui.side.usesRightMount(): tracked.rightIndex else: tracked.leftIndex
+      mountPose = if ui.side.usesRightMount(): tracked.rightPose else: tracked.leftPose
+      widthM = if ui.pinned: PinnedPanelWidthM else: WristPanelWidthM
+
+    var
+      panelPose: PanelPose
+      panelValid = false
+
+    if ui.pinned:
+      panelPose = pinnedPose
+      panelValid = true
+      if not attachedPinned:
+        ov.setWidthMeters(PinnedPanelWidthM)
+        ov.setCurvature(CurvaturePinned)
+        ov.setTransformAbsolute(pinnedPose.matrix, OvrOriginStanding)
+        attachedPinned = true
+        attachedDevice = OvrInvalidDeviceIndex
+    elif mountIndex != OvrInvalidDeviceIndex and mountPose.valid:
+      panelPose = wristWorldPanelPose(mountPose, ui.side)
+      panelValid = true
+      if attachedPinned or attachedDevice != mountIndex or attachedSide != ui.side:
+        ov.setWidthMeters(WristPanelWidthM)
+        ov.setCurvature(CurvatureWrist)
+        ov.setTransformTrackedDevice(mountIndex, wristLocalTransform(ui.side))
+        attachedPinned = false
+        attachedDevice = mountIndex
+        attachedSide = ui.side
+
+    if panelValid:
+      lastPanelPose = panelPose
+      hasPanelPose = true
+
+    let
+      forceVisible = ui.draggingFader >= 0
+      alpha =
+        if panelValid: computeWristFadeAlpha(panelPose, tracked.hmd, ui.pinned, forceVisible)
+        else: 0.0'f32
+      shouldShow = panelValid and alpha >= VisibleAlphaThreshold
+
+    if shouldShow:
+      let (hit, ptrInput) = selectPointerRay(tracked, panelPose, ui.side, ui.pinned, widthM,
+        allowMargin = ui.draggingFader >= 0)
+      let
+        trigDown = triggerState(ptrInput, ui.triggerHeld)
+        ev = ui.updatePointer(hit, trigDown, now)
+      case ev.kind
+      of veDeckKey:
+        enqueueVrAction(VrAction(kind: vaDeckKey, index: ev.index))
+      of veMixerButton:
+        enqueueVrAction(VrAction(kind: vaMixerButton, index: ev.index))
+      of veFader:
+        enqueueVrAction(VrAction(kind: vaFader, index: ev.index, value: ev.value))
+      of veSideCycle:
+        saveSide(ui.side)
+      of vePinToggle:
+        if ui.pinned:
+          let anchor =
+            if hasPanelPose: lastPanelPose.center
+            elif tracked.hmd.valid: tracked.hmd.pos + normalize(tracked.hmd.forward) * 0.72'f32
+            else: vec3(0.0'f32, 1.35'f32, -0.75'f32)
+          pinnedPose = makePinnedPanelPose(anchor, tracked.hmd)
+          attachedPinned = false
+      of veNone:
+        discard
+
+      let
+        state = readState()
+        redrawn = ui.renderFrame(state, now, force = not uploadedOnce)
+      if redrawn or not uploadedOnce:
+        ov.setRawRgba(addr ui.canvas.data[0], CanvasWidth.uint32, CanvasHeight.uint32)
+        uploadedOnce = true
+      if abs(alpha - lastAlpha) > 0.015'f32:
+        ov.setAlpha(alpha)
+        lastAlpha = alpha
+      if not overlayShown:
+        ov.show()
+        overlayShown = true
+      ctx.waitFrameSync(FrameWaitTimeoutMs)
+    else:
+      if ui.draggingFader >= 0:
+        ui.draggingFader = -1
+      ui.cursorValid = false
+      ui.triggerHeld = false
+      if overlayShown:
+        ov.hide()
+        overlayShown = false
+        lastAlpha = -1.0'f32
+      sleepInterruptible(HiddenSleepMs)
+
+  if once:
+    interrupted.store(true)
+
+proc runSmoke(path: string, side: WristSide, useLive = false) =
+  ## Render a VR overlay preview frame to PNG without SteamVR or X11.
+  let ui = newVrUi(side)
+  var state = previewState()
+  if useLive:
+    let peer = connectLocal(daemonSocketPath())
+    defer: peer.close()
+    peer.queueMessage(%*{"version": ProtocolVersion, "type": "subscribe"})
+    let deadline = monotonicMs() + 3000
+    var received = false
+    while monotonicMs() < deadline and not received:
+      for message in peer.pump():
+        if message{"type"}.getStr() == "state":
+          state = viewerState(decodeSnapshot($message["state"]))
+          state.buttons = message["state"]{"buttonConfig"}
+          state.obs = message["state"]{"obs"}
+          state.controls = message["state"]{"controls"}
+          received = true
+          break
+      sleep(10)
+    if not received:
+      raise newException(IOError, "Timed out waiting for live Knobby daemon state.")
+  let hit = RayHit(hit: true, inBounds: true, distance: 0.45'f32, u: 0.28'f32, v: 0.56'f32)
+  discard ui.updatePointer(hit, triggerDown = false, timeMs = 1000'i64)
+  discard ui.renderFrame(state, timeMs = 1000'i64, force = true)
+  createDir(path.parentDir())
+  ui.canvas.writeFile(path)
+  echo "Wrote VR smoke render to " & path
+
+proc main() =
+  ## Run the Knobby SteamVR wrist overlay daemon or headless PNG smoke renderer.
+  var
+    smokePath = ""
+    smokeLive = false
+    once = false
+    sideOverride = ""
+    index = 1
+  while index <= paramCount():
+    let arg = paramStr(index)
+    case arg
+    of "--smoke":
+      if index + 1 > paramCount():
+        raise newException(ValueError, "--smoke requires an output PNG path.")
+      inc index
+      smokePath = paramStr(index)
+    of "--live":
+      smokeLive = true
+    of "--once":
+      once = true
+    of "--side":
+      if index + 1 > paramCount():
+        raise newException(ValueError, "--side requires outer|inner|top|bottom|right.")
+      inc index
+      sideOverride = paramStr(index)
+    of "--help", "-h":
+      echo "Usage: knobby-vr [--once] [--side outer|inner|top|bottom|right] [--smoke PATH [--live]]"
+      return
+    else:
+      raise newException(ValueError, "Unknown argument: " & arg)
+    inc index
+
+  let initialSide =
+    if sideOverride.len > 0: parseWristSide(sideOverride)
+    else: loadSavedSide()
+
+  if smokePath.len > 0:
+    runSmoke(smokePath, initialSide, smokeLive)
+    return
+
+  var action: Sigaction
+  action.sa_handler = proc (sig: cint) {.noconv.} = requestStop()
+  discard sigemptyset(action.sa_mask)
+  discard sigaction(SIGINT, action, nil)
+  discard sigaction(SIGTERM, action, nil)
+
+  startObservers()
+  startActionWorker()
+  defer:
+    stopActionWorker()
+    stopObservers()
+
+  let ui = newVrUi(initialSide)
+  var
+    steamVrSeenSince = 0'i64
+    lastError = ""
+
+  while not interrupted.load():
+    if not isSteamVrRunning():
+      steamVrSeenSince = 0
+      lastError = ""
+      if once:
+        stderr.writeLine("Knobby VR: SteamVR is not running.")
+        break
+      sleepInterruptible(SteamVrWaitPollMs)
+      continue
+
+    let now = monotonicMs()
+    if steamVrSeenSince == 0:
+      steamVrSeenSince = now
+      if not once:
+        sleepInterruptible(SteamVrAttachDelayMs)
+        continue
+
+    try:
+      runSteamVrSession(ui, once)
+      lastError = ""
+    except VrOverlayError as error:
+      if error.msg != lastError:
+        stderr.writeLine("Knobby VR: waiting for SteamVR (" & error.msg & ")")
+        lastError = error.msg
+      if once:
+        break
+      sleepInterruptible(SteamVrRetryMs)
+    except CatchableError as error:
+      stderr.writeLine("Knobby VR session error: " & error.msg)
+      if once:
+        break
+      sleepInterruptible(SteamVrRetryMs)
+
+when isMainModule:
+  main()

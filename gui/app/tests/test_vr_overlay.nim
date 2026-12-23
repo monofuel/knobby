@@ -1,0 +1,135 @@
+import
+  std/[math, unittest],
+  vmath,
+  ../src/[observers, vr_openvr, vr_panel_math, vr_ui]
+
+suite "VR wrist panel math":
+  test "all wrist orientations form right-handed orthonormal bases":
+    for side in WristSide:
+      let panel = matrixToPanelPose(wristLocalTransform(side))
+      check abs(panel.right.length - 1.0'f32) < 1e-4'f32
+      check abs(panel.up.length - 1.0'f32) < 1e-4'f32
+      check abs(panel.normal.length - 1.0'f32) < 1e-4'f32
+      check abs(dot(panel.right, panel.up)) < 1e-4'f32
+      check abs(dot(panel.right, panel.normal)) < 1e-4'f32
+      check abs(dot(panel.up, panel.normal)) < 1e-4'f32
+      let crossed = cross(panel.right, panel.up)
+      check (crossed - panel.normal).length < 1e-4'f32
+
+  test "outer and inner left wrist face opposite directions":
+    let
+      outer = matrixToPanelPose(wristLocalTransform(wsLeftOuter))
+      inner = matrixToPanelPose(wristLocalTransform(wsLeftInner))
+    check dot(outer.normal, inner.normal) < -0.99'f32
+
+  test "angle fade shows panel when facing headset and hides when turned away":
+    let
+      panel = makePinnedPanelPose(vec3(0.0'f32, 1.3'f32, -0.5'f32), VrDevicePose(
+        valid: true, connected: true,
+        pos: vec3(0.0'f32, 1.4'f32, 0.0'f32),
+        right: vec3(1.0'f32, 0.0'f32, 0.0'f32),
+        up: vec3(0.0'f32, 1.0'f32, 0.0'f32),
+        forward: vec3(0.0'f32, 0.0'f32, -1.0'f32)
+      ))
+      lookingAt = VrDevicePose(
+        valid: true, connected: true,
+        pos: vec3(0.0'f32, 1.4'f32, 0.0'f32),
+        right: vec3(1.0'f32, 0.0'f32, 0.0'f32),
+        up: vec3(0.0'f32, 1.0'f32, 0.0'f32),
+        forward: vec3(0.0'f32, -0.15'f32, -0.98'f32)
+      )
+      lookingAway = VrDevicePose(
+        valid: true, connected: true,
+        pos: vec3(0.0'f32, 1.4'f32, 0.0'f32),
+        right: vec3(-1.0'f32, 0.0'f32, 0.0'f32),
+        up: vec3(0.0'f32, 1.0'f32, 0.0'f32),
+        forward: vec3(0.0'f32, 0.0'f32, 1.0'f32)
+      )
+    check computeWristFadeAlpha(panel, lookingAt, pinned = false, forceVisible = false) > 0.9'f32
+    check computeWristFadeAlpha(panel, lookingAway, pinned = false, forceVisible = false) == 0.0'f32
+    check computeWristFadeAlpha(panel, lookingAway, pinned = true, forceVisible = false) == 1.0'f32
+    check computeWristFadeAlpha(panel, lookingAway, pinned = false, forceVisible = true) == 1.0'f32
+
+  test "ray intersection maps front hits to top-down UV and rejects back hits":
+    let panel = matrixToPanelPose(makeBasisMatrix(
+      vec3(0.0'f32, 1.0'f32, -1.0'f32),
+      vec3(1.0'f32, 0.0'f32, 0.0'f32),
+      vec3(0.0'f32, 1.0'f32, 0.0'f32),
+      vec3(0.0'f32, 0.0'f32, 1.0'f32)
+    ))
+    let centerHit = intersectPanelRay(vec3(0.0'f32, 1.0'f32, 0.0'f32), vec3(0.0'f32, 0.0'f32, -1.0'f32),
+      panel, widthM = 0.40'f32)
+    check centerHit.hit
+    check centerHit.inBounds
+    check abs(centerHit.u - 0.5'f32) < 1e-4'f32
+    check abs(centerHit.v - 0.5'f32) < 1e-4'f32
+
+    let backHit = intersectPanelRay(vec3(0.0'f32, 1.0'f32, -2.0'f32), vec3(0.0'f32, 0.0'f32, 1.0'f32),
+      panel, widthM = 0.40'f32)
+    check not backHit.hit
+
+suite "VR UI hit testing and rendering":
+  test "Deck keys, header pills, mixer tab, and fader drags emit expected events":
+    let ui = newVrUi(wsLeftOuter)
+    let tile = deckTileRect(6)
+    let hit = RayHit(
+      hit: true, inBounds: true, distance: 0.4'f32,
+      u: (tile.x + tile.w * 0.5'f32) / CanvasWidth.float32,
+      v: (tile.y + tile.h * 0.5'f32) / CanvasHeight.float32
+    )
+    let ev = ui.updatePointer(hit, triggerDown = true, timeMs = 100)
+    check ev.kind == veDeckKey
+    check ev.index == 7
+
+    # Holding trigger does not re-fire the same button.
+    let heldEv = ui.updatePointer(hit, triggerDown = true, timeMs = 120)
+    check heldEv.kind == veNone
+    discard ui.updatePointer(hit, triggerDown = false, timeMs = 140)
+
+    # Clicking SIDE cycles wrist orientation.
+    let sideRect = sidePillRect()
+    let sideHit = RayHit(
+      hit: true, inBounds: true, distance: 0.4'f32,
+      u: (sideRect.x + sideRect.w * 0.5'f32) / CanvasWidth.float32,
+      v: (sideRect.y + sideRect.h * 0.5'f32) / CanvasHeight.float32
+    )
+    let sideEv = ui.updatePointer(sideHit, triggerDown = true, timeMs = 200)
+    check sideEv.kind == veSideCycle
+    check ui.side == wsLeftInner
+    discard ui.updatePointer(sideHit, triggerDown = false, timeMs = 220)
+
+    # Dragging fader 0 emits MIDI values and releases cleanly.
+    let col = faderColumnRect(0)
+    let topHit = RayHit(
+      hit: true, inBounds: true, distance: 0.4'f32,
+      u: (col.x + col.w * 0.5'f32) / CanvasWidth.float32,
+      v: (col.y + 42.0'f32) / CanvasHeight.float32
+    )
+    let faderStart = ui.updatePointer(topHit, triggerDown = true, timeMs = 300)
+    check faderStart.kind == veFader
+    check faderStart.index == 0
+    check faderStart.value == 127
+    check ui.draggingFader == 0
+
+    let botHit = RayHit(
+      hit: true, inBounds: true, distance: 0.4'f32,
+      u: (col.x + col.w * 0.5'f32) / CanvasWidth.float32,
+      v: (col.y + col.h - 20.0'f32) / CanvasHeight.float32
+    )
+    let faderDrag = ui.updatePointer(botHit, triggerDown = true, timeMs = 340)
+    check faderDrag.kind == veFader
+    check faderDrag.value == 0
+    discard ui.updatePointer(botHit, triggerDown = false, timeMs = 360)
+    check ui.draggingFader == -1
+
+  test "headless Pixie render produces non-empty RGBA canvas":
+    let
+      ui = newVrUi(wsLeftOuter)
+      state = previewState()
+    check ui.renderFrame(state, timeMs = 500, force = true)
+    check not ui.renderFrame(state, timeMs = 500, force = false)
+    var opaquePixels = 0
+    for pixel in ui.canvas.data:
+      if pixel.a > 200'u8:
+        inc opaquePixels
+    check opaquePixels > (CanvasWidth * CanvasHeight) div 2

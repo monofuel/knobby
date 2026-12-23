@@ -4,7 +4,7 @@ import
 const
   RepoDirectory = currentSourcePath().parentDir().parentDir()
   Programs = ["knobby", "knobby-assets", "knobby-spotify", "knobby-gui", "knobby-overlay",
-    "knobby-obs", "knobby-obs-setup", "knobby-obs-shared-setup"]
+    "knobby-vr", "knobby-obs", "knobby-obs-setup", "knobby-obs-shared-setup"]
 
 proc run(args: seq[string]) =
   ## Run a build or installation command and propagate its failure.
@@ -60,10 +60,13 @@ proc main() =
       raise newException(IOError, "Refusing to replace an unrelated plugin file: " & destination)
     createSymlink(source, destination)
   writeFile(marker, "Knobby manages these plugin links.\n")
-  var restartDaemon = false
+  var
+    restartDaemon = false
+    restartVr = false
   for name in Programs:
     let changed = replaceFile(RepoDirectory / "build/libexec" / name, package / "libexec" / name)
     if changed and name in ["knobby", "knobby-obs"]: restartDaemon = true
+    if changed and name == "knobby-vr": restartVr = true
     writeLauncher(package / "bin" / name, package / "libexec" / name)
     let launcher = binDir / name
     if symlinkExists(launcher): removeFile(launcher)
@@ -72,7 +75,7 @@ proc main() =
   discard replaceFile(RepoDirectory / "gui/app/assets/DejaVuSans.ttf", share / "DejaVuSans.ttf")
   for kind, directory in walkDir(RepoDirectory / "assets"):
     if kind == pcDir: copyDir(directory, share / (directory.lastPathPart & "-icons"))
-  for name in ["knobby.service", "knobby-gui.service", "knobby-overlay.service"]:
+  for name in ["knobby.service", "knobby-gui.service", "knobby-overlay.service", "knobby-vr.service"]:
     discard replaceFile(RepoDirectory / "docs" / name, share / name)
     discard replaceFile(RepoDirectory / "docs" / name, units / name)
   discard replaceFile(RepoDirectory / "docs/knobby-gui.desktop", share / "knobby-gui.desktop")
@@ -84,8 +87,9 @@ proc main() =
   createSymlink(package, current & ".new")
   moveFile(current & ".new", current)
   run(@["systemctl", "--user", "daemon-reload"])
-  run(@["systemctl", "--user", "enable", "knobby.service", "knobby-gui.service"])
+  run(@["systemctl", "--user", "enable", "knobby.service", "knobby-gui.service", "knobby-vr.service"])
   if restartDaemon: run(@["systemctl", "--user", "restart", "knobby.service"])
+  if restartVr: run(@["systemctl", "--user", "restart", "knobby-vr.service"])
   echo "Installed. Existing desktop processes and drafts were preserved."
 
 when isMainModule:

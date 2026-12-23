@@ -118,6 +118,20 @@ proc observeDeck*(event: StreamDeckKeyEvent) =
       shared.deckHeld[event.keyIndex] = event.pressed
       if event.pressed: shared.deckPressedMs[event.keyIndex] = nowMs()
 
+proc flashDeckKey*(keyIndex: int) =
+  ## Record a transient Stream Deck press timestamp from a virtual overlay tap.
+  if keyIndex in 0..<StreamDeckKeyCount:
+    {.cast(gcsafe).}:
+      withLock stateLock:
+        shared.deckPressedMs[keyIndex] = nowMs()
+
+proc flashMixerButton*(note: int) =
+  ## Record a transient mixer button press timestamp from a virtual overlay tap.
+  if note in 1..12:
+    {.cast(gcsafe).}:
+      withLock stateLock:
+        shared.mixer.lastPressMs[note - 1] = nowMs()
+
 proc setAudioState*(audio: AudioStatus, targets: array[3, seq[AudioLevel]]) =
   ## Publish complete audio observations without exposing mutable worker references.
   {.cast(gcsafe).}:

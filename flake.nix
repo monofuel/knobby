@@ -12,7 +12,7 @@
       obsAudioPlugin = pkgs.obs-studio-plugins.obs-pipewire-audio-capture;
       runtimeTools = with pkgs; [ alsa-utils pulseaudio pipewire wmctrl curl systemd procps ffmpeg-headless util-linux openssh ];
       graphics = with pkgs; [ xorg.libX11 xorg.libXres xorg.libXcursor xorg.libXrandr xorg.libXi
-        xorg.libXinerama xorg.libXext libGL dbus mesa ];
+        xorg.libXinerama xorg.libXext libGL dbus mesa util-linux.lib ];
       pins = builtins.filter (line: line != "")
         (pkgs.lib.splitString "\n" (builtins.readFile ./gui/app/nimby.lock));
       dependencies = map (line:
@@ -66,6 +66,8 @@
             --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath graphics}"
           makeWrapper "$out/libexec/knobby-overlay" "$out/bin/knobby-overlay" \
             --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath graphics}"
+          makeWrapper "$out/libexec/knobby-vr" "$out/bin/knobby-vr" \
+            --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath graphics}:/run/opengl-driver/lib"
           makeWrapper "$out/libexec/knobby-assets" "$out/bin/knobby-assets" \
             --prefix PATH : "${pkgs.lib.makeBinPath [pkgs.ffmpeg-headless]}"
           makeWrapper "$out/libexec/knobby-spotify" "$out/bin/knobby-spotify" \
@@ -80,7 +82,7 @@
             --prefix PATH : "${pkgs.lib.makeBinPath runtimeTools}" \
             --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath [pkgs.xorg.libX11]}"
           cp docs/knobby.service docs/knobby-gui.service docs/knobby-overlay.service \
-            docs/knobby-gui.desktop "$out/share/knobby/"
+            docs/knobby-vr.service docs/knobby-gui.desktop "$out/share/knobby/"
           mkdir -p "$out/share/licenses/knobby"
           cp gui/app/assets/DejaVu-LICENSE.txt "$out/share/licenses/knobby/"
           ${pkgs.lib.concatMapStringsSep "\n" (dep: ''
@@ -126,10 +128,10 @@
           zenity
         ];
 
-        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [
+        LD_LIBRARY_PATH = "${pkgs.lib.makeLibraryPath (with pkgs; [
           xorg.libX11 xorg.libXres xorg.libXcursor xorg.libXrandr xorg.libXi
-          xorg.libXinerama xorg.libXtst xorg.libXext libGL dbus mesa
-        ]);
+          xorg.libXinerama xorg.libXtst xorg.libXext libGL dbus mesa util-linux.lib
+        ])}:/run/opengl-driver/lib";
 
         shellHook = ''
           echo "knobby dev shell ready"

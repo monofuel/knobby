@@ -1,0 +1,17 @@
+# Systemd user service for the Knobby SteamVR wrist overlay.
+# Live copy: ~/.config/systemd/user/knobby-vr.service
+# Sleeps idle until SteamVR starts, then attaches the wrist overlay automatically.
+
+[Unit]
+Description=Knobby SteamVR wrist overlay
+After=graphical-session.target knobby.service
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/share/knobby/current/bin/knobby-vr
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+
+[Install]
+WantedBy=graphical-session.target

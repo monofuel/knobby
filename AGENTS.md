@@ -56,6 +56,7 @@
 - `src/knobby/stream_deck_player.nim` - active-page animation and responsive HID writes.
 - `gui/app/` - Windy/Silky viewer and button editor; `gui/` is its isolated Nimby workspace.
 - `gui/app/src/knobby_overlay.nim` - independent, passive X11 mixer legend; it starts only on Help requests.
+- `gui/app/src/knobby_vr.nim`, `vr_openvr.nim`, `vr_panel_math.nim`, `vr_ui.nim` - headless SteamVR wrist overlay mirroring Deck menus, artwork, mixer buttons, and PipeWire faders via daemon IPC.
 - `gui/app/src/obs_client.nim`, `obs_workspace.nim`, `obs_targets.nim` - authenticated OBS WebSocket control and exact Minecraft targets.
 - `gui/app/src/minecraft_window.nim`, `minecraft_audio.nim` - X11 client sizing and per-process audio-label verification.
 - `docs/obs.md` - Minecraft recording profile, submenu, setup, and live acceptance.

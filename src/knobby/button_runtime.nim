@@ -65,6 +65,9 @@ const
   ManifestVersion = 1
   RequestPrefix = "config."
   DeckNavigationRequest* = "deck.navigation"
+  InputDeckRequest* = "input.deck"
+  InputMixerRequest* = "input.mixer"
+  InputFaderRequest* = "input.fader"
   NavigationOperations = ["toggle", "cancel", "select"]
   QueuedStatus = "queued"
   RunningStatus = "running"
@@ -359,6 +362,37 @@ proc lowerKeyCurrent(current: RuntimeState, index: int): bool =
     current.confirmedBase == current.menus[DeckDevice] and
     current.confirmedEpoch == current.configEpoch
 
+proc dispatchPressedButton(current: var RuntimeState, device: ButtonDevice, key: int) =
+  ## Execute one fresh button press against the active menu or drawer.
+  let
+    index = key - 1
+    menuToggle = device == DeckDevice and key == current.pageMenuKey()
+  if device == DeckDevice and current.drawerCovers(key):
+    pressMixerOverlay(false)
+    if menuToggle:
+      current.setDrawer("")
+    elif current.drawerDestination(key).kind == MenuAction:
+      current.selectDrawer(key)
+  else:
+    let
+      menu = menuButtons(current.active.buttons, current.menus[device])
+      button = if device == MixerDevice: menu.mixer[index] else: menu.deck[index]
+    pressMixerOverlay(button.action.kind == MixerOverlayAction)
+    case button.action.kind
+    of NoAction: discard
+    of MenuAction: current.navigateTo(button.action)
+    of DeckMenuAction:
+      if device == DeckDevice: current.toggleDrawer()
+    of BackAction: current.goBack(device)
+    of HomeAction: current.goHome()
+    else:
+      if current.actions.len >= MaxButtonActions:
+        raise newException(IOError, "Button action queue is full.")
+      inc current.actionSequence
+      current.actions.add(ownedCopy(CapturedAction(sequence: current.actionSequence,
+        device: device, key: key, menu: menu.id, revision: current.active.revision,
+        title: button.title, action: button.action)))
+
 proc route(device: ButtonDevice, key: int, pressed: bool) =
   ## Resolve one physical edge against the active menu, navigating synchronously.
   ## Every fresh press updates the help overlay before its own action runs once.
@@ -376,31 +410,32 @@ proc route(device: ButtonDevice, key: int, pressed: bool) =
           not menuToggle:
         state.input[device].quarantined[index] = true
         pressMixerOverlay(false)
-      elif device == DeckDevice and state.drawerCovers(key):
-        pressMixerOverlay(false)
-        if menuToggle:
-          state.setDrawer("")
-        elif state.drawerDestination(key).kind == MenuAction:
-          state.selectDrawer(key)
       else:
-        let
-          menu = menuButtons(state.active.buttons, state.menus[device])
-          button = if device == MixerDevice: menu.mixer[index] else: menu.deck[index]
-        pressMixerOverlay(button.action.kind == MixerOverlayAction)
-        case button.action.kind
-        of NoAction: discard
-        of MenuAction: state.navigateTo(button.action)
-        of DeckMenuAction:
-          if device == DeckDevice: state.toggleDrawer()
-        of BackAction: state.goBack(device)
-        of HomeAction: state.goHome()
-        else:
-          if state.actions.len >= MaxButtonActions:
-            raise newException(IOError, "Button action queue is full.")
-          inc state.actionSequence
-          state.actions.add(ownedCopy(CapturedAction(sequence: state.actionSequence,
-            device: device, key: key, menu: menu.id, revision: state.active.revision,
-            title: button.title, action: button.action)))
+        state.dispatchPressedButton(device, key)
+
+proc triggerVirtualDeckKey*(key: int): JsonNode =
+  ## Trigger one one-based Stream Deck key press from a local virtual overlay without
+  ## requiring the physical Deck hardware to be attached or mutating physical held state.
+  if key notin 1..DeckKeyCount:
+    raise newException(ValueError, "Deck key must be between 1 and " & $DeckKeyCount & ".")
+  withState:
+    if not state.initialized:
+      raise newException(IOError, "Button runtime is not initialized.")
+    state.dispatchPressedButton(DeckDevice, key)
+    result = %*{"version": ProtocolVersion, "type": "result", "ok": true,
+      "deckMenu": state.menus[DeckDevice], "deckDrawer": state.drawer,
+      "deckGeneration": state.deckGeneration}
+
+proc triggerVirtualMixerButton*(note: int): JsonNode =
+  ## Trigger one one-based mixer button press from a local virtual overlay.
+  if note notin 1..MixerKeyCount:
+    raise newException(ValueError, "Mixer note must be between 1 and " & $MixerKeyCount & ".")
+  withState:
+    if not state.initialized:
+      raise newException(IOError, "Button runtime is not initialized.")
+    state.dispatchPressedButton(MixerDevice, note)
+    result = %*{"version": ProtocolVersion, "type": "result", "ok": true,
+      "mixerMenu": state.menus[MixerDevice]}
 
 proc routeMixerButton*(note: int, pressed: bool) =
   ## Route a mixer note edge; notes outside the twelve buttons are ignored.

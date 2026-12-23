@@ -326,6 +326,52 @@ proc serveState*(server: LocalServer) =
         request.peer.queueMessage(processConfigRequest(request.message))
       elif request.message{"type"}.getStr() == DeckNavigationRequest:
         request.peer.queueMessage(processDeckNavigationRequest(request.message))
+      elif request.message{"type"}.getStr() == InputDeckRequest:
+        try:
+          let keyNode = request.message{"key"}
+          if keyNode.isNil or keyNode.kind != JInt:
+            raise newException(ValueError, "Deck key must be an integer from 1 to 15.")
+          let
+            key = keyNode.getInt()
+            reply = triggerVirtualDeckKey(key)
+          flashDeckKey(key - 1)
+          request.peer.queueMessage(reply)
+        except IOError, ValueError:
+          request.peer.queueMessage(%*{"version": ProtocolVersion, "type": "result",
+            "ok": false, "error": getCurrentExceptionMsg()})
+      elif request.message{"type"}.getStr() == InputMixerRequest:
+        try:
+          let noteNode = request.message{"note"}
+          if noteNode.isNil or noteNode.kind != JInt:
+            raise newException(ValueError, "Mixer note must be an integer from 1 to 12.")
+          let
+            note = noteNode.getInt()
+            reply = triggerVirtualMixerButton(note)
+          flashMixerButton(note)
+          request.peer.queueMessage(reply)
+        except IOError, ValueError:
+          request.peer.queueMessage(%*{"version": ProtocolVersion, "type": "result",
+            "ok": false, "error": getCurrentExceptionMsg()})
+      elif request.message{"type"}.getStr() == InputFaderRequest:
+        try:
+          let
+            indexNode = request.message{"index"}
+            valueNode = request.message{"value"}
+          if indexNode.isNil or indexNode.kind != JInt or indexNode.getInt() notin 0..3:
+            raise newException(ValueError, "Fader index must be an integer from 0 to 3.")
+          if valueNode.isNil or valueNode.kind != JInt or valueNode.getInt() notin 0..127:
+            raise newException(ValueError, "Fader value must be an integer from 0 to 127.")
+          let
+            index = indexNode.getInt()
+            value = valueNode.getInt()
+            event = MidiEvent(kind: ControlChange, controller: MasterFaderController + index, value: value)
+          observeMidi([event])
+          queueActions([event])
+          request.peer.queueMessage(%*{"version": ProtocolVersion, "type": "result",
+            "ok": true, "index": index, "value": value})
+        except IOError, ValueError:
+          request.peer.queueMessage(%*{"version": ProtocolVersion, "type": "result",
+            "ok": false, "error": getCurrentExceptionMsg()})
       elif request.message{"type"}.getStr() == "obs.status":
         request.peer.queueMessage(%*{"version": ProtocolVersion, "type": "result",
           "ok": true, "obs": readObsStatus()})
