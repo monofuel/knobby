@@ -16,12 +16,19 @@ suite "VR wrist panel math":
       let crossed = cross(panel.right, panel.up)
       check (crossed - panel.normal).length < 1e-4'f32
 
-  test "outer wrist sits below wrist center along -panelUp and faces opposite inner wrist":
+  test "outer wrist is coplanar, rotation-aligned, and cleanly above WayVR's watch":
     let
       outer = matrixToPanelPose(wristLocalTransform(wsLeftOuter))
       inner = matrixToPanelPose(wristLocalTransform(wsLeftInner))
+      watch = matrixToPanelPose(wayvrWatchLocalTransform())
+      delta = outer.center - watch.center
     check dot(outer.normal, inner.normal) < -0.99'f32
-    check dot(outer.center, -outer.up) > 0.08'f32
+    check dot(outer.right, watch.right) > 0.9999'f32
+    check dot(outer.up, watch.up) > 0.9999'f32
+    check dot(outer.normal, watch.normal) > 0.9999'f32
+    check abs(dot(delta, watch.normal)) < 1e-4'f32
+    check abs(dot(delta, watch.right)) < 1e-4'f32
+    check abs(dot(delta, watch.up) - KnobbyAboveWatchOffsetM) < 1e-4'f32
 
   test "angle fade shows panel when facing headset and hides when turned away":
     let

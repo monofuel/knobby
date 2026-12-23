@@ -39,8 +39,12 @@ const
   DragMarginUv* = 0.25'f32
   TriggerPressThreshold* = 0.55'f32
   TriggerReleaseThreshold* = 0.35'f32
-  AimPitchDownRad* = 30.0'f32 * PI.float32 / 180.0'f32
+  AimPitchDownRad* = 37.4'f32 * PI.float32 / 180.0'f32
   AimOriginForwardOffsetM* = 0.035'f32
+  WayvrTipOriginLeft* = vec3(0.016694'f32, -0.02522'f32, 0.024687'f32)
+  WayvrTipPitchRad* = -37.4'f32 * PI.float32 / 180.0'f32
+  WayvrWatchPosInTip* = vec3(-0.030'f32, -0.010'f32, 0.125'f32)
+  KnobbyAboveWatchOffsetM* = 0.128'f32
   LaserTextureAspect* = 16.0'f32
   LaserGuideLengthM* = 0.52'f32
   LaserGuideConeDot* = 0.15'f32
@@ -115,18 +119,44 @@ proc matrixToPanelPose*(mat: OvrMatrix34): PanelPose =
     normal: normalize(vec3(mat.m[0][2], mat.m[1][2], mat.m[2][2]))
   )
 
-proc wristLocalTransform*(side: WristSide): OvrMatrix34 =
-  ## Build the controller-relative transform placing Knobby cleanly below WayVR's wrist slot.
-  ## Each orientation forms a right-handed basis where cross(right, up) == normal (+Z).
-  case side
-  of wsLeftOuter:
-    # Normal wristwatch-facing side (-X normal, -Y up); +0.110m on +Y sits cleanly below WayVR's watch.
-    makeBasisMatrix(
-      vec3(-0.055'f32, 0.110'f32, 0.065'f32),
+proc makeRotXMatrix*(angleRad: float32, pos = vec3(0.0'f32, 0.0'f32, 0.0'f32)): OvrMatrix34 =
+  ## Build a right-handed 3x4 OpenVR transform rotating by angleRad around local +X at pos.
+  let
+    c = cos(angleRad)
+    s = sin(angleRad)
+  result.m[0] = [1.0'f32, 0.0'f32, 0.0'f32, pos.x]
+  result.m[1] = [0.0'f32, c, -s, pos.y]
+  result.m[2] = [0.0'f32, s, c, pos.z]
+
+proc wayvrWatchLocalTransform*(): OvrMatrix34 =
+  ## Return WayVR's default left-hand wrist watch transform in raw OpenVR left-controller space.
+  ## WayVR attaches WATCH_POS/WATCH_ROT to /user/hand/left/pose/tip (pitched -37.4 deg on Quest Touch Plus).
+  let
+    tipInCtrl = makeRotXMatrix(WayvrTipPitchRad, WayvrTipOriginLeft)
+    watchInTip = makeBasisMatrix(
+      WayvrWatchPosInTip,
       vec3(0.0'f32, 0.0'f32, -1.0'f32),
       vec3(0.0'f32, -1.0'f32, 0.0'f32),
       vec3(-1.0'f32, 0.0'f32, 0.0'f32)
     )
+  composeMatrix(tipInCtrl, watchInTip)
+
+proc wristLocalTransform*(side: WristSide): OvrMatrix34 =
+  ## Build the controller-relative transform placing Knobby aligned cleanly above WayVR's watch.
+  ## Each orientation forms a right-handed basis where cross(right, up) == normal (+Z).
+  case side
+  of wsLeftOuter:
+    # Coplanar and rotation-aligned with WayVR's left wrist watch, stacked cleanly above it along +watchUp.
+    let
+      tipInCtrl = makeRotXMatrix(WayvrTipPitchRad, WayvrTipOriginLeft)
+      knobbyPosInTip = WayvrWatchPosInTip + vec3(0.0'f32, -KnobbyAboveWatchOffsetM, 0.0'f32)
+      knobbyInTip = makeBasisMatrix(
+        knobbyPosInTip,
+        vec3(0.0'f32, 0.0'f32, -1.0'f32),
+        vec3(0.0'f32, -1.0'f32, 0.0'f32),
+        vec3(-1.0'f32, 0.0'f32, 0.0'f32)
+      )
+    composeMatrix(tipInCtrl, knobbyInTip)
   of wsLeftInner:
     makeBasisMatrix(
       vec3(0.085'f32, 0.020'f32, 0.095'f32),
