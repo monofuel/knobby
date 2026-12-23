@@ -56,6 +56,7 @@
           cp -r assets/workflow "$out/share/knobby/workflow-icons"
           cp -r assets/spotify "$out/share/knobby/spotify-icons"
           cp -r assets/games "$out/share/knobby/games-icons"
+          cp -r assets/minecraft "$out/share/knobby/minecraft-icons"
           cp -r assets/monolab "$out/share/knobby/monolab-icons"
           cp -r assets/racha "$out/share/knobby/racha-icons"
           ln -s ${obsAudioPlugin} "$out/share/knobby/obs-audio-plugin"

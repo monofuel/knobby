@@ -35,7 +35,15 @@ const
     ' ': @[".", ".", ".", ".", "."],
     '0': @["###", "#.#", "#.#", "#.#", "###"],
     '1': @[".#.", "##.", ".#.", ".#.", "###"],
+    '2': @["###", "..#", "###", "#..", "###"],
+    '3': @["###", "..#", "###", "..#", "###"],
+    '4': @["#.#", "#.#", "###", "..#", "..#"],
+    '5': @["###", "#..", "###", "..#", "###"],
+    '6': @["###", "#..", "###", "#.#", "###"],
+    '7': @["###", "..#", "..#", ".#.", ".#."],
     '8': @["###", "#.#", "###", "#.#", "###"],
+    '9': @["###", "#.#", "###", "..#", "###"],
+    '.': @[".", ".", ".", ".", "#"],
     'A': @[".#.", "#.#", "###", "#.#", "#.#"],
     'B': @["##.", "#.#", "##.", "#.#", "##."],
     'C': @[".##", "#..", "#..", "#..", ".##"],
@@ -1173,6 +1181,50 @@ proc generateGamesIcons() =
     image.writeFile(Directory / (name & ".png"))
   generateDecompboundIcon()
 
+proc generateMinecraftIcons() =
+  ## Render pixel-art icons for the Minecraft submenu and all Prism Launcher instances.
+  const
+    Directory = OutputDirectory.parentDir() / "minecraft"
+    GrassBlock = @[
+      "................", ".......hh.......", ".....hhhhhh.....", "...hhhhhhhhhh...",
+      ".hhhhhhhhhhhhhh.", ".drrhhhhhhhhrrd.", ".drrrrhhhhrrrrd.", ".drrrrrrrrrrrrd.",
+      ".drrdrrrrrrdrrd.", ".drrrrdrrdrrrrd.", "..drrrrrrrrrrd..", "....drrrrrrd....",
+      "......drrd......", ".......dd.......", "................", "................"]
+    VrGoggles = @[
+      "................", "................", "..############..", ".#rrrrrrrrrrrr#.",
+      ".#rhhhhhhhhhhr#.", ".#rhddddddddhr#.", ".#rhddhhhhddhr#.", ".#rhddddddddhr#.",
+      ".#rhhhhhhhhhhr#.", ".#rrrr####rrrr#.", "..####....####..", "................",
+      "................", "................", "................", "................"]
+    PrismCrystal = @[
+      ".......##.......", "......#hh#......", ".....#hrrh#.....", "....#hhrrdd#....",
+      "...#hhhrrddd#...", "..#hhhhrrdddd#..", ".#hhhhrrrrdddd#.", ".#hhhrrrrrdddd#.",
+      "..#hhrrrrdddd#..", "...#hrrrdddd#...", "....#rrdddd#....", ".....#rddd#.....",
+      "......#dd#......", ".......##.......", "................", "................"]
+    Pickaxe = @[
+      "................", ".....######.....", "...##hhhhhh##...", "..#hhrrrrrrhh#..",
+      "..#r#....##hr#..", "...#......#dr#..", ".........#dd#...", "........#dd#....",
+      ".......#dd#.....", "......#dd#......", ".....#dd#.......", "....#dd#........",
+      "...#dd#.........", "..#dd#..........", "..###...........", "................"]
+  createDir(Directory)
+  let entries = [
+    ("menu", @["MINE", "CRAFT"], PurpleTone, GrassBlock, palette("#342819", "#a26943", "#8ed15e", "#644129")),
+    ("wayfolk-vr", @["WAYFOLK", "VR"], GreenTone, VrGoggles, palette("#0f242c", "#50c4d4", "#a4f5ec", "#1f6a7d")),
+    ("wayfolk-flat", @["WAYFOLK", "FLAT"], GreenTone, GrassBlock, palette("#342819", "#a26943", "#8ed15e", "#644129")),
+    ("wayfolk-dev", @["WAYFOLK", "DEV"], AmberTone, Pickaxe, palette("#2b1c0e", "#d89a44", "#ffe08a", "#7c4e1f")),
+    ("wayfolk-26-4", @["WAYFOLK", "26.4"], GreenTone, GrassBlock, palette("#1c2b2c", "#5d9c8e", "#8ee8d0", "#35615c")),
+    ("vanilla", @["VANILLA", "1.20"], GreenTone, GrassBlock, palette("#2c2418", "#9d724c", "#7ec458", "#5f432b")),
+    ("monopack", @["MONO", "PACK 26"], GreenTone, PrismCrystal, palette("#1e2036", "#7a86d6", "#d8e0ff", "#444c8c")),
+    ("work", @["WORK", "1.21.8"], AmberTone, Pickaxe, palette("#23252c", "#8e96a6", "#dce2ee", "#525866")),
+    ("prism", @["OPEN", "PRISM"], PurpleTone, PrismCrystal, palette("#261536", "#a86cd8", "#f0d4ff", "#633890"))
+  ]
+  for (name, label, tone, sprite, colors) in entries:
+    for row in sprite: doAssert row.len == 16, name & " sprite has an invalid row."
+    let image = newImage(Size, Size)
+    image.fillStone(tone)
+    image.drawSymbol(sprite, colors)
+    image.drawCompactLabel(label, tone.labelColor())
+    image.writeFile(Directory / (name & ".png"))
+
 proc main() =
   ## Regenerate the committed key faces without network access or system fonts.
   createDir(OutputDirectory)
@@ -1184,6 +1236,9 @@ proc main() =
     return
   if commandLineParams() == @["--games-only"]:
     generateGamesIcons()
+    return
+  if commandLineParams() == @["--minecraft-only"]:
+    generateMinecraftIcons()
     return
   if commandLineParams() == @["--spotify-only"]:
     generateSpotifyIcons()
@@ -1205,6 +1260,7 @@ proc main() =
   generateWorkflowIcons()
   generateSpotifyIcons()
   generateGamesIcons()
+  generateMinecraftIcons()
 
 when isMainModule:
   main()
