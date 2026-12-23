@@ -19,6 +19,7 @@ type
 var
   stateLock: Lock
   shared: ViewerState
+  stateSeq: Atomic[int64]
   stopping: Atomic[bool]
   observerThread: Thread[void]
 
@@ -46,6 +47,10 @@ proc faderCaption*(state: ViewerState, index: int): string =
     return "Last known " & $value
   "MIDI " & $value
 
+proc stateGeneration*(): int64 =
+  ## Return a monotonic counter incremented whenever the observer receives a new snapshot.
+  stateSeq.load()
+
 proc readState*(): ViewerState =
   ## Copy the last received state without sharing mutable references across threads.
   {.cast(gcsafe).}:
@@ -63,6 +68,7 @@ proc unavailable(message: string) =
       shared.buttons = nil
       shared.obs = nil
       shared.controls = nil
+    discard stateSeq.fetchAdd(1)
 
 proc inputLoop() {.thread.} =
   ## Subscribe and reconnect; this process never opens hardware or queries audio.
@@ -82,6 +88,7 @@ proc inputLoop() {.thread.} =
           state.controls = message["state"]{"controls"}
           {.cast(gcsafe).}:
             withLock stateLock: deepCopy(shared, state)
+          discard stateSeq.fetchAdd(1)
           receivedMs = monotonicMs()
         if not isFresh(receivedMs, monotonicMs()):
           raise newException(IOError, "Daemon state connection is stale.")

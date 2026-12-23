@@ -29,10 +29,10 @@ const
   WristPanelWidthM* = 0.24'f32
   PinnedPanelWidthM* = 0.50'f32
   PanelAspect* = 16.0'f32 / 9.0'f32
-  PanelFadeStartDot* = 0.55'f32
-  PanelFadeFullDot* = 0.78'f32
-  GazeFadeStartDot* = 0.50'f32
-  GazeFadeFullDot* = 0.75'f32
+  PanelFadeStartDot* = 0.48'f32
+  PanelFadeFullDot* = 0.72'f32
+  GazeFadeStartDot* = 0.45'f32
+  GazeFadeFullDot* = 0.70'f32
   WristMaxViewDistM* = 1.25'f32
   RayMinDistM* = 0.02'f32
   RayMaxDistM* = 2.60'f32
@@ -42,27 +42,27 @@ const
   AimPitchDownRad* = 30.0'f32 * PI.float32 / 180.0'f32
   AimOriginForwardOffsetM* = 0.035'f32
   LaserTextureAspect* = 16.0'f32
-  LaserGuideLengthM* = 0.48'f32
-  LaserGuideConeDot* = 0.35'f32
+  LaserGuideLengthM* = 0.52'f32
+  LaserGuideConeDot* = 0.15'f32
 
 proc parseWristSide*(value: string): WristSide =
-  ## Parse a saved or CLI wrist side name, defaulting to left inner wrist (opposite WayVR's watch).
+  ## Parse a saved or CLI wrist side name, defaulting to left outer wrist below WayVR's watch.
   case value.strip().toLowerAscii()
-  of "inner", "left-inner": wsLeftInner
   of "outer", "left-outer": wsLeftOuter
+  of "inner", "left-inner": wsLeftInner
   of "top", "left-top": wsLeftTop
   of "bottom", "left-bottom": wsLeftBottom
   of "right", "right-outer": wsRightOuter
-  else: wsLeftInner
+  else: wsLeftOuter
 
 proc nextWristSide*(side: WristSide): WristSide =
-  ## Cycle through wrist mount orientations so the user can dial in the exact opposite side in VR.
+  ## Cycle through wrist mount orientations so the user can adjust placement live in VR.
   case side
-  of wsLeftInner: wsLeftOuter
-  of wsLeftOuter: wsLeftTop
+  of wsLeftOuter: wsLeftInner
+  of wsLeftInner: wsLeftTop
   of wsLeftTop: wsLeftBottom
   of wsLeftBottom: wsRightOuter
-  of wsRightOuter: wsLeftInner
+  of wsRightOuter: wsLeftOuter
 
 proc wristSideLabel*(side: WristSide): string =
   ## Return a short UI badge label describing the active wrist orientation.
@@ -116,22 +116,23 @@ proc matrixToPanelPose*(mat: OvrMatrix34): PanelPose =
   )
 
 proc wristLocalTransform*(side: WristSide): OvrMatrix34 =
-  ## Build the controller-relative transform placing Knobby cleanly beside the wrist.
+  ## Build the controller-relative transform placing Knobby cleanly below WayVR's wrist slot.
   ## Each orientation forms a right-handed basis where cross(right, up) == normal (+Z).
   case side
+  of wsLeftOuter:
+    # Normal wristwatch-facing side (-X normal, -Y up); +0.110m on +Y sits cleanly below WayVR's watch.
+    makeBasisMatrix(
+      vec3(-0.055'f32, 0.110'f32, 0.085'f32),
+      vec3(0.0'f32, 0.0'f32, -1.0'f32),
+      vec3(0.0'f32, -1.0'f32, 0.0'f32),
+      vec3(-1.0'f32, 0.0'f32, 0.0'f32)
+    )
   of wsLeftInner:
     makeBasisMatrix(
       vec3(0.085'f32, 0.020'f32, 0.095'f32),
       vec3(0.0'f32, 0.0'f32, -1.0'f32),
       vec3(0.0'f32, 1.0'f32, 0.0'f32),
       vec3(1.0'f32, 0.0'f32, 0.0'f32)
-    )
-  of wsLeftOuter:
-    makeBasisMatrix(
-      vec3(-0.085'f32, -0.020'f32, 0.095'f32),
-      vec3(0.0'f32, 0.0'f32, -1.0'f32),
-      vec3(0.0'f32, -1.0'f32, 0.0'f32),
-      vec3(-1.0'f32, 0.0'f32, 0.0'f32)
     )
   of wsLeftTop:
     makeBasisMatrix(

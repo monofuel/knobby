@@ -16,11 +16,12 @@ suite "VR wrist panel math":
       let crossed = cross(panel.right, panel.up)
       check (crossed - panel.normal).length < 1e-4'f32
 
-  test "outer and inner left wrist face opposite directions":
+  test "outer wrist sits below wrist center along -panelUp and faces opposite inner wrist":
     let
       outer = matrixToPanelPose(wristLocalTransform(wsLeftOuter))
       inner = matrixToPanelPose(wristLocalTransform(wsLeftInner))
     check dot(outer.normal, inner.normal) < -0.99'f32
+    check dot(outer.center, -outer.up) > 0.08'f32
 
   test "angle fade shows panel when facing headset and hides when turned away":
     let
@@ -118,7 +119,7 @@ suite "VR UI hit testing and rendering":
     )
     let sideEv = ui.updatePointer(sideHit, triggerDown = true, timeMs = 200)
     check sideEv.kind == veSideCycle
-    check ui.side == wsLeftTop
+    check ui.side == wsLeftInner
     discard ui.updatePointer(sideHit, triggerDown = false, timeMs = 220)
 
     # Dragging fader 0 emits MIDI values and releases cleanly.

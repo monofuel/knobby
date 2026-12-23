@@ -54,15 +54,15 @@ proc vrConfigPath(): string =
   base / "knobby" / VrConfigFilename
 
 proc loadSavedSide(): WristSide =
-  ## Load the user's saved wrist mount orientation, defaulting to left inner wrist.
+  ## Load the user's saved wrist mount orientation, defaulting to left outer wrist below WayVR's watch.
   let path = vrConfigPath()
   if not fileExists(path):
-    return wsLeftInner
+    return wsLeftOuter
   try:
     let node = parseFile(path)
     parseWristSide(node{"side"}.getStr())
   except CatchableError:
-    wsLeftInner
+    wsLeftOuter
 
 proc saveSide(side: WristSide) =
   ## Atomically persist the selected wrist orientation for future VR sessions.
@@ -246,6 +246,9 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
     uploadedOnce = false
     loggedFirstHit = false
     lastProcessCheckMs = monotonicMs()
+    lastGcMs = monotonicMs()
+    cachedStateSeq = -1'i64
+    cachedState = readState()
     lastPanelPose = pinnedPose
     hasPanelPose = false
 
@@ -258,6 +261,10 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
       if not isSteamVrRunning():
         stderr.writeLine("Knobby VR: SteamVR exited; detaching overlay.")
         break
+
+    if now - lastGcMs >= 30_000'i64:
+      lastGcMs = now
+      GC_fullCollect()
 
     let tracked = ctx.pollTrackedSnapshot(OvrOriginStanding)
     let
@@ -364,9 +371,11 @@ proc runSteamVrSession(ui: VrUi, once: bool) =
         laserOv.hide()
         laserShown = false
 
-      let
-        state = readState()
-        redrawn = ui.renderFrame(state, now, force = not uploadedOnce)
+      let currentSeq = stateGeneration()
+      if currentSeq != cachedStateSeq:
+        cachedState = readState()
+        cachedStateSeq = currentSeq
+      let redrawn = ui.renderFrame(cachedState, now, force = not uploadedOnce)
       if redrawn or not uploadedOnce:
         ov.setRawRgba(addr ui.canvas.data[0], CanvasWidth.uint32, CanvasHeight.uint32)
         uploadedOnce = true
