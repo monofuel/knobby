@@ -215,7 +215,7 @@ proc parseAction(node: JsonNode, field: string, menuIds: HashSet[string]): Confi
   for name in ActionFields:
     let used = (name == "command" and result.kind == CommandAction) or
       (name == "menu" and result.kind == DeckMenuAction) or
-      (name in ["menu", "target"] and result.kind == MenuAction) or
+      (name in ["menu", "target", "keys", "window"] and result.kind == MenuAction) or
       (name == "operation" and result.kind == ObsAction) or
       (name in ["keys", "delayMs", "window"] and result.kind == HotkeyAction)
     if node.hasKey(name) and not used:
@@ -238,6 +238,25 @@ proc parseAction(node: JsonNode, field: string, menuIds: HashSet[string]): Confi
       result.target = parseEnum[ButtonTarget](targetText)
     except ValueError:
       raise configError(join(field, "target"), "Target must be mixer, deck, or both.")
+    if node.hasKey("keys"):
+      let keysNode = requireMember(node, "keys", field, JArray)
+      if keysNode.len != 1:
+        raise configError(join(field, "keys"), "Menu hotkey must contain exactly 1 chord string.")
+      if keysNode[0].kind != JString:
+        raise configError(join(field, "keys[0]"), "Hotkey chord must be a string.")
+      let chord = keysNode[0].getStr().strip()
+      try:
+        validateChord(chord)
+      except ValueError as err:
+        raise configError(join(field, "keys[0]"), err.msg)
+      result.keys.add(chord)
+    if node.hasKey("window"):
+      if result.keys.len == 0:
+        raise configError(join(field, "window"), "Menu window filter requires keys.")
+      let winText = requireMember(node, "window", field, JString).getStr().strip()
+      if winText.len > MaxWindowFilterBytes or '\0' in winText or validateUtf8(winText) >= 0:
+        raise configError(join(field, "window"), "Hotkey window filter must be valid UTF-8.")
+      result.window = winText
   of DeckMenuAction:
     result.menu = requireMember(node, "menu", field, JString).getStr()
     if result.menu notin menuIds:
@@ -365,7 +384,7 @@ proc validateDrawerMenu(buttons: ButtonSet, id: string, menuKey: int) =
       for key in drawerKeys(menuKey):
         let action = menu.deck[key - 1].action
         if key != menuKey and action.kind != NoAction and
-            (action.kind != MenuAction or action.target != TargetDeck):
+            (action.kind != MenuAction or action.target != TargetDeck or action.keys.len > 0):
           raise configError(field, "Deck key " & $key & " of drawer menu " & id &
             " must be unassigned or a Deck-only menu link.")
 
@@ -414,6 +433,8 @@ proc actionJson*(action: ConfiguredAction): JsonNode =
   of MenuAction:
     result["menu"] = %action.menu
     result["target"] = %($action.target)
+    if action.keys.len > 0: result["keys"] = %action.keys
+    if action.window.len > 0: result["window"] = %action.window
   of DeckMenuAction: result["menu"] = %action.menu
   of ObsAction: result["operation"] = %action.operation
   of HotkeyAction:

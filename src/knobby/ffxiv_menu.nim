@@ -24,7 +24,6 @@ const
   ]
 
   FfxivWindowClass* = "ffxiv_dx11.exe"
-  FfxivJobSequenceDelayMs* = 100
   FfxivDashBaseUrl* = "http://localhost:4242/"
   FfxivMcpPrefix* = "ffxiv/mcp"
 
@@ -182,18 +181,24 @@ proc hudFace(key, layoutNum: int, artwork: Table[string, string]): JsonNode =
     %*{"kind": "hotkey", "keys": [HudLayoutChords[layoutNum - 1]], "window": FfxivWindowClass},
     artwork["ffxiv/hud-" & $layoutNum])
 
-proc jobFace(key: int, title, roleChord: string, bar8Slot: int, image: string): JsonNode =
-  ## Construct a 2-step FFXIV job-switch button driving the role menu bar and shared Bar 8 slot.
+proc jobFace(key: int, title: string, bar8Slot: int, image: string): JsonNode =
+  ## Construct a strictly 1-to-1 FFXIV job-switch button firing one shared Bar 8 slot chord.
   staticFace(key, title,
     %*{"kind": "hotkey",
-      "keys": [roleChord, Bar8SlotChords[bar8Slot - 1]],
-      "delayMs": FfxivJobSequenceDelayMs,
+      "keys": [Bar8SlotChords[bar8Slot - 1]],
       "window": FfxivWindowClass},
     image)
 
 proc menuLinkFace(key: int, title, menuId, image: string): JsonNode =
   ## Construct a Deck-only submenu navigation face.
   staticFace(key, title, %*{"kind": "menu", "menu": menuId, "target": "deck"}, image)
+
+proc roleMenuLinkFace(key: int, title, menuId, roleChord, image: string): JsonNode =
+  ## Construct a Deck submenu button that also emits one single role-copy chord for FFXIV.
+  staticFace(key, title,
+    %*{"kind": "menu", "menu": menuId, "target": "deck",
+      "keys": [roleChord], "window": FfxivWindowClass},
+    image)
 
 proc commandFace(key: int, title, command, image: string): JsonNode =
   ## Construct a shell-command button face.
@@ -231,15 +236,25 @@ proc hasLegacyMcpButtons(toolsMenu: JsonNode): bool =
       return true
   false
 
-proc buildJobRoleMenu(id, title, roleChord: string,
+proc hasMultiStepJobHotkeys(menus: JsonNode): bool =
+  ## Detect earlier 2-step job sequences so upgrading migrates them to strictly 1-to-1 chords.
+  for id in [FfxivJobsMenuId, FfxivHealerMenuId, FfxivMeleeMenuId, FfxivRangedMenuId, FfxivCrafterMenuId]:
+    let menu = findMenu(menus, id)
+    if menu.isNil: continue
+    for btn in menu{"deck"}.getElems():
+      if btn{"action"}{"kind"}.getStr() == "hotkey" and btn{"action"}{"keys"}.len > 1:
+        return true
+  false
+
+proc buildJobRoleMenu(id, title: string,
     jobs: openArray[tuple[key: int, title: string, slot: int, art: string]],
     home, toggle: JsonNode, artwork: Table[string, string]): JsonNode =
-  ## Build a single-page job submenu under Home1/Menu5/Back15 navigation.
+  ## Build a single-page job submenu under Home1/Menu5/Back15 navigation with 1-to-1 Bar 8 chords.
   var deck = newJArray()
   deck.add(parseJson($home))
   deck.add(parseJson($toggle))
   for job in jobs:
-    deck.add(jobFace(job.key, job.title, roleChord, job.slot, artwork[job.art]))
+    deck.add(jobFace(job.key, job.title, job.slot, artwork[job.art]))
   deck.add(backFace(15))
   %*{"id": id, "title": title, "mixer": [], "deck": deck}
 
@@ -266,7 +281,8 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
       if act != ffxivMenuAction and act != legacyFfxivAction and act{"kind"}.getStr() != "none":
         raise newException(ValueError, "Games key 2 is occupied by an unrelated action; refusing to replace it.")
 
-  let needsUpgrade = existingFfxiv.isNil or existingJobs.isNil or hasLegacyMcpButtons(existingTools) or refresh
+  let needsUpgrade = existingFfxiv.isNil or existingJobs.isNil or
+    hasLegacyMcpButtons(existingTools) or hasMultiStepJobHotkeys(result["menus"]) or refresh
   if not needsUpgrade:
     if keySlot < 0 or games["deck"][keySlot]{"action"} != ffxivMenuAction:
       raise newException(ValueError, "An unrelated FFXIV menu already exists.")
@@ -298,30 +314,26 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
   ffxivDeck.add(backFace(15))
   upsertMenu(result["menus"], %*{"id": FfxivMenuId, "title": "FFXIV", "mixer": [], "deck": ffxivDeck})
 
-  # Jobs hub submenu (role menus + quick mains).
+  # Jobs hub submenu: each role button opens its submenu and fires 1 single Bar 9 copy chord.
   var jobsDeck = newJArray()
   jobsDeck.add(parseJson($home))
-  jobsDeck.add(menuLinkFace(2, "Healers", FfxivHealerMenuId, artwork["ffxiv/jobs-healer"]))
-  jobsDeck.add(menuLinkFace(3, "Tanks & Melee", FfxivMeleeMenuId, artwork["ffxiv/jobs-melee"]))
-  jobsDeck.add(menuLinkFace(4, "Ranged & Magic", FfxivRangedMenuId, artwork["ffxiv/jobs-ranged"]))
+  jobsDeck.add(roleMenuLinkFace(2, "Healers", FfxivHealerMenuId, HealerMenuChord, artwork["ffxiv/jobs-healer"]))
+  jobsDeck.add(roleMenuLinkFace(3, "Tanks & Melee", FfxivMeleeMenuId, MeleeMenuChord, artwork["ffxiv/jobs-melee"]))
+  jobsDeck.add(roleMenuLinkFace(4, "Ranged & Magic", FfxivRangedMenuId, RangedMenuChord, artwork["ffxiv/jobs-ranged"]))
   jobsDeck.add(parseJson($toggle))
-  jobsDeck.add(menuLinkFace(6, "Craft & Gather", FfxivCrafterMenuId, artwork["ffxiv/jobs-crafter"]))
-  jobsDeck.add(jobFace(7, "Sage", HealerMenuChord, 1, artwork["ffxiv/job-sge"]))
-  jobsDeck.add(jobFace(8, "White Mage", HealerMenuChord, 2, artwork["ffxiv/job-whm"]))
-  jobsDeck.add(jobFace(9, "Miner", CrafterMenuChord, 9, artwork["ffxiv/job-min"]))
-  jobsDeck.add(jobFace(10, "Botanist", CrafterMenuChord, 10, artwork["ffxiv/job-btn"]))
+  jobsDeck.add(roleMenuLinkFace(6, "Craft & Gather", FfxivCrafterMenuId, CrafterMenuChord, artwork["ffxiv/jobs-crafter"]))
   jobsDeck.add(backFace(15))
   upsertMenu(result["menus"], %*{"id": FfxivJobsMenuId, "title": "FFXIV Jobs", "mixer": [], "deck": jobsDeck})
 
-  # Four role job submenus matching Bar 9 role macros -> Bar 8 slots.
+  # Four role job submenus firing 1 single Bar 8 slot chord per press.
   upsertMenu(result["menus"], buildJobRoleMenu(
-    FfxivHealerMenuId, "FFXIV Healers", HealerMenuChord, FfxivHealerJobs, home, toggle, artwork))
+    FfxivHealerMenuId, "FFXIV Healers", FfxivHealerJobs, home, toggle, artwork))
   upsertMenu(result["menus"], buildJobRoleMenu(
-    FfxivMeleeMenuId, "FFXIV Tank/Melee", MeleeMenuChord, FfxivMeleeJobs, home, toggle, artwork))
+    FfxivMeleeMenuId, "FFXIV Tank/Melee", FfxivMeleeJobs, home, toggle, artwork))
   upsertMenu(result["menus"], buildJobRoleMenu(
-    FfxivRangedMenuId, "FFXIV Ranged/Magic", RangedMenuChord, FfxivRangedJobs, home, toggle, artwork))
+    FfxivRangedMenuId, "FFXIV Ranged/Magic", FfxivRangedJobs, home, toggle, artwork))
   upsertMenu(result["menus"], buildJobRoleMenu(
-    FfxivCrafterMenuId, "FFXIV Craft/Gather", CrafterMenuChord, FfxivCrafterJobs, home, toggle, artwork))
+    FfxivCrafterMenuId, "FFXIV Craft/Gather", FfxivCrafterJobs, home, toggle, artwork))
 
   # Dashboard tabs submenu.
   var dashDeck = newJArray()

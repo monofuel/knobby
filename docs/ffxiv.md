@@ -13,4 +13,3 @@ Conservative rules for Knobby's FFXIV integration (`src/knobby/ffxiv_menu.nim`, 
 
 - Use `Ctrl+Alt+Shift` with top-row digits (`1`–`0`) and letters (`A`–`Z`).
 - Do **not** use `F13`–`F24` (XKB remaps them to `XF86*` keys; FFXIV lacks `F17`/`F18`), `Shift+Numpad` (NumLock inversion), or `Ctrl+Alt+F1..F12` (Linux VT switching).
-- Note: Knobby's `ffxiv_menu.nim` currently has a pending migration for job buttons from 2-step sequences to the 1-to-1 submenu-tap pattern.

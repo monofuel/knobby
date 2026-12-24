@@ -91,18 +91,36 @@ suite "FFXIV submenu hierarchy":
     check buttonAt(updated, FfxivMenuId, "deck", 13)["action"]["menu"].getStr() == FfxivLinksMenuId
     check buttonAt(updated, FfxivMenuId, "deck", 14)["action"]["menu"].getStr() == FfxivToolsMenuId
 
-    # Verify job switcher 2-step sequences and single live MCP toggle in Tools.
+    # Verify strictly 1-to-1 role submenu open + single Bar 8 slot chords.
+    let healerMenuBtn = buttonAt(updated, FfxivJobsMenuId, "deck", 2)
+    check healerMenuBtn["action"] == %*{
+      "kind": "menu",
+      "menu": FfxivHealerMenuId,
+      "target": "deck",
+      "keys": [HealerMenuChord],
+      "window": FfxivWindowClass
+    }
+    let crafterMenuBtn = buttonAt(updated, FfxivJobsMenuId, "deck", 6)
+    check crafterMenuBtn["action"]["keys"] == %*[CrafterMenuChord]
+
     let sageBtn = buttonAt(updated, FfxivHealerMenuId, "deck", 2)
     check sageBtn["action"] == %*{
       "kind": "hotkey",
-      "keys": [HealerMenuChord, Bar8SlotChords[0]],
-      "delayMs": FfxivJobSequenceDelayMs,
+      "keys": [Bar8SlotChords[0]],
       "window": FfxivWindowClass
     }
     let minerBtn = buttonAt(updated, FfxivCrafterMenuId, "deck", 11)
-    check minerBtn["action"]["keys"] == %*[CrafterMenuChord, Bar8SlotChords[8]]
+    check minerBtn["action"]["keys"] == %*[Bar8SlotChords[8]]
     let bluBtn = buttonAt(updated, FfxivRangedMenuId, "deck", 10)
-    check bluBtn["action"]["keys"] == %*[RangedMenuChord, Bar8SlotChords[11]]
+    check bluBtn["action"]["keys"] == %*[Bar8SlotChords[11]]
+
+    # Every FFXIV button with keys must obey the 1-press -> 1-command rule.
+    for menu in updated["menus"]:
+      if menu["id"].getStr().startsWith("ffxiv"):
+        for btn in menu["deck"]:
+          if btn["action"].hasKey("keys"):
+            check btn["action"]["keys"].len == 1
+            check not btn["action"].hasKey("delayMs")
 
     check buttonAt(updated, FfxivToolsMenuId, "deck", 2)["action"] == %*{"kind": "ffxivMcp"}
     check buttonAt(updated, FfxivToolsMenuId, "deck", 3)["action"]["command"].getStr() ==

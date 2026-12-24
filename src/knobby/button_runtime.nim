@@ -380,7 +380,21 @@ proc dispatchPressedButton(current: var RuntimeState, device: ButtonDevice, key:
     pressMixerOverlay(button.action.kind == MixerOverlayAction)
     case button.action.kind
     of NoAction: discard
-    of MenuAction: current.navigateTo(button.action)
+    of MenuAction:
+      current.navigateTo(button.action)
+      if button.action.keys.len > 0:
+        if current.actions.len >= MaxButtonActions:
+          raise newException(IOError, "Button action queue is full.")
+        inc current.actionSequence
+        let hotkeyAction = ConfiguredAction(
+          kind: HotkeyAction,
+          keys: button.action.keys,
+          delayMs: button.action.delayMs,
+          window: button.action.window
+        )
+        current.actions.add(ownedCopy(CapturedAction(sequence: current.actionSequence,
+          device: device, key: key, menu: menu.id, revision: current.active.revision,
+          title: button.title, action: hotkeyAction)))
     of DeckMenuAction:
       if device == DeckDevice: current.toggleDrawer()
     of BackAction: current.goBack(device)
