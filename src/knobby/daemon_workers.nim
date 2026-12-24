@@ -2,7 +2,7 @@ import
   std/[atomics, json, locks, os, strutils],
   ./[actions, audio_status, bindings, button_config, button_media, button_runtime,
     cieldalaes, common, controls_state, discord_calls, discord_worker, fader_cache, ipc, midi_events, obs_state, obs_worker,
-    razer_lighting, runtime, status, stream_deck]
+    razer_lighting, runtime, status, stream_deck, uinput_keys]
 
 from ./stream_deck_player import runConfiguredSession
 
@@ -211,6 +211,11 @@ proc runHippoTurbo() {.thread.} =
     try:
       let steamVrRunning = isSteamVrRunning()
       publishSteamVrObservation(running = steamVrRunning)
+      let (mcpOut, mcpCode) = runShellCommand("systemctl --user show -p ActiveState --value " & FfxivMcpServiceName)
+      if mcpCode != 0:
+        publishFfxivMcpObservation(false, "systemctl unavailable")
+      else:
+        publishFfxivMcpObservation(running = mcpOut.strip() == "active")
       let (stateOut, stateCode) = runShellCommand("systemctl --user show -p ActiveState --value " & HippoLeapServiceName)
       if stateCode != 0:
         publishHippoTurboObservation(false, false, false, false, "systemctl unavailable")
@@ -501,3 +506,4 @@ proc stopDeviceWorkers*() =
   stopDiscordWorker()
   stopDiscordCallsWorker()
   stopButtonWorker()
+  closeVirtualKeyboard()

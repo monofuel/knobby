@@ -76,17 +76,28 @@ type
     observedMs*: int64
     updatedMs*: int64
 
+  FfxivMcpObservation* = object
+    ## Live systemd service observation for ffxiv-mcp.service on high-steel.
+    observed*: bool
+    running*: bool
+    pending*: PendingTransition
+    pendingUntilMs*: int64
+    error*: string
+    observedMs*: int64
+    updatedMs*: int64
+
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
     "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo", "hippoCieldalaes",
     "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem",
-    "rachaDesktop", "rachaGarden", "steamVr"]
+    "rachaDesktop", "rachaGarden", "steamVr", "ffxivMcp"]
   ControlStaleMs* = 4000
   ComfyPendingWindowMs* = 60_000'i64
   HippoTurboPendingWindowMs* = 60_000'i64
   RachaDesktopPendingWindowMs* = 20_000'i64
   RachaGardenPendingWindowMs* = 20_000'i64
   SteamVrPendingWindowMs* = 30_000'i64
+  FfxivMcpPendingWindowMs* = 15_000'i64
   LiveState* = "live"
   MutedMicState* = "muted"
   MixedState* = "mixed"
@@ -110,6 +121,7 @@ var
   rachaDesktopShared {.guard: controlsLock.}: RachaDesktopObservation
   rachaGardenShared {.guard: controlsLock.}: RachaGardenObservation
   steamVrShared {.guard: controlsLock.}: SteamVrObservation
+  ffxivMcpShared {.guard: controlsLock.}: FfxivMcpObservation
 
 initLock(controlsLock)
 
@@ -262,6 +274,21 @@ proc markSteamVrPending*(pending: PendingTransition,
       steamVrShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
       steamVrShared.updatedMs = nowWall
 
+proc markFfxivMcpPending*(pending: PendingTransition,
+    windowMs = FfxivMcpPendingWindowMs) {.gcsafe.} =
+  ## Mark FFXIV MCP service as immediately pending a start or stop transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      if not ffxivMcpShared.observed:
+        ffxivMcpShared.observed = true
+        ffxivMcpShared.observedMs = nowMono
+      ffxivMcpShared.pending = pending
+      ffxivMcpShared.pendingUntilMs = if pending == ptNone: 0'i64 else: nowMono + windowMs
+      ffxivMcpShared.updatedMs = nowWall
+
 proc shouldAutoStopHippoTurboForVr*(vrRunning, serviceActive, serviceActivating,
     draining, alreadyTriggered: bool): bool =
   ## Trigger one automatic HippoLeap Turbo drain/stop when VR starts while Turbo is active.
@@ -408,6 +435,31 @@ proc publishSteamVrObservation*(running: bool, error = "") {.gcsafe.} =
       obs.pending = reconciled.pending
       obs.pendingUntilMs = reconciled.untilMs
       deepCopy(steamVrShared, obs)
+
+proc publishFfxivMcpObservation*(running: bool, error = "") {.gcsafe.} =
+  ## Replace the shared FFXIV MCP service observation while reconciling any pending transition.
+  let
+    nowMono = controlClockMs()
+    nowWall = wallMs()
+  var obs = FfxivMcpObservation(
+    observed: true,
+    running: running,
+    error: error,
+    observedMs: nowMono,
+    updatedMs: nowWall
+  )
+  {.cast(gcsafe).}:
+    withLock controlsLock:
+      let targetReached =
+        case ffxivMcpShared.pending
+        of ptNone: true
+        of ptStarting: running or error.len > 0
+        of ptStopping: (not running) or error.len > 0
+      let reconciled = reconcilePending(
+        ffxivMcpShared.pending, ffxivMcpShared.pendingUntilMs, nowMono, targetReached)
+      obs.pending = reconciled.pending
+      obs.pendingUntilMs = reconciled.untilMs
+      deepCopy(ffxivMcpShared, obs)
 
 proc isFreshControl(observedMs, nowMs: int64): bool =
   ## Accept an observation made within the staleness window of the reader's clock.
@@ -606,11 +658,37 @@ proc steamVrStatus*(sv: SteamVrObservation, nowMs: int64): JsonNode =
   result = %*{"state": state, "running": sv.running, "stopping": stopping,
     "error": error, "updatedMs": sv.updatedMs}
 
+proc ffxivMcpStatus*(fm: FfxivMcpObservation, nowMs: int64): JsonNode =
+  ## Describe ffxiv-mcp.service as ready (on), running (starting/stopping), off, or unavailable.
+  var
+    state = UnavailableControlState
+    error = fm.error
+    stopping = false
+  if not fm.observed:
+    error = "Waiting for FFXIV MCP status"
+  elif nowMs - fm.observedMs > ControlStaleMs * 3:
+    error = "FFXIV MCP status is stale"
+  elif fm.error.len > 0:
+    discard
+  elif fm.pending != ptNone and nowMs < fm.pendingUntilMs:
+    state = "running"
+    stopping = fm.pending == ptStopping
+    error = ""
+  elif fm.running:
+    state = ReadyState
+    error = ""
+  else:
+    state = "off"
+    error = ""
+  result = %*{"state": state, "running": fm.running, "stopping": stopping,
+    "error": error, "updatedMs": fm.updatedMs}
+
 proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs: int64,
     turbo = HippoTurboObservation(), comfy = ComfyObservation(),
     rachaDesktop = RachaDesktopObservation(),
     rachaGarden = RachaGardenObservation(),
-    steamVr = SteamVrObservation()): JsonNode =
+    steamVr = SteamVrObservation(),
+    ffxivMcp = FfxivMcpObservation()): JsonNode =
   ## Combine control observations into the shared status contract.
   %*{"systemMic": systemMicStatus(mic, nowMs), "discord": discordStatus(discord, nowMs),
     "hippoTurbo": hippoTurboStatus(turbo, nowMs),
@@ -620,14 +698,15 @@ proc controlStatusJson*(mic: MicObservation, discord: DiscordObservation, nowMs:
     "comfyMonofuelAzem": comfyInstanceStatus(comfy.monofuelAzem, nowMs),
     "rachaDesktop": rachaDesktopStatus(rachaDesktop, nowMs),
     "rachaGarden": rachaGardenStatus(rachaGarden, nowMs),
-    "steamVr": steamVrStatus(steamVr, nowMs)}
+    "steamVr": steamVrStatus(steamVr, nowMs),
+    "ffxivMcp": ffxivMcpStatus(ffxivMcp, nowMs)}
 
 proc unavailableControlStatus*(): JsonNode =
   ## Return the status reported before any control has been observed.
   controlStatusJson(MicObservation(), DiscordObservation(), 0)
 
 proc readControlStatus*(): JsonNode {.gcsafe.} =
-  ## Return an owned copy of the microphone, Discord, HippoLeap Turbo, ComfyUI, Racha, and SteamVR status.
+  ## Return an owned copy of all observed control statuses.
   var
     mic: MicObservation
     discord: DiscordObservation
@@ -636,6 +715,7 @@ proc readControlStatus*(): JsonNode {.gcsafe.} =
     rachaDesktop: RachaDesktopObservation
     rachaGarden: RachaGardenObservation
     steamVr: SteamVrObservation
+    ffxivMcp: FfxivMcpObservation
   {.cast(gcsafe).}:
     withLock controlsLock:
       deepCopy(mic, micShared)
@@ -645,7 +725,9 @@ proc readControlStatus*(): JsonNode {.gcsafe.} =
       deepCopy(rachaDesktop, rachaDesktopShared)
       deepCopy(rachaGarden, rachaGardenShared)
       deepCopy(steamVr, steamVrShared)
-  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy, rachaDesktop, rachaGarden, steamVr)
+      deepCopy(ffxivMcp, ffxivMcpShared)
+  result = controlStatusJson(mic, discord, controlClockMs(), turbo, comfy, rachaDesktop,
+    rachaGarden, steamVr, ffxivMcp)
   result["calls"] = readDiscordCallStatus()
   result["hippoCieldalaes"] = cieldalaesStatus()
 
@@ -714,6 +796,12 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     else: result = UnavailableVisual
   of "steamVr":
     case controls{"steamVr"}{"state"}.getStr()
+    of ReadyState: result = ReadyVisual
+    of "running": result = RunningVisual
+    of "off": result = BaseVisual
+    else: result = UnavailableVisual
+  of "ffxivMcp":
+    case controls{"ffxivMcp"}{"state"}.getStr()
     of ReadyState: result = ReadyVisual
     of "running": result = RunningVisual
     of "off": result = BaseVisual
@@ -816,6 +904,14 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
       result = if sv.flag("stopping"): "SteamVR stopping" else: "SteamVR starting"
     of "off": result = "SteamVR OFF; press to start"
     else: result = "SteamVR status unavailable: " & sv{"error"}.getStr("Waiting for status")
+  of "ffxivMcp":
+    let fm = controls{"ffxivMcp"}
+    case fm{"state"}.getStr()
+    of ReadyState: result = "FFXIV MCP ON; press to stop"
+    of "running":
+      result = if fm.flag("stopping"): "FFXIV MCP stopping" else: "FFXIV MCP starting"
+    of "off": result = "FFXIV MCP OFF; press to start"
+    else: result = "FFXIV MCP status unavailable: " & fm{"error"}.getStr("Waiting for status")
   else:
     result = ""
 

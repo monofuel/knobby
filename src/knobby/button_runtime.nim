@@ -548,6 +548,10 @@ proc buttonDescription(button: ConfiguredButton, buttons: ButtonSet): string =
   of BackAction: "Return to the previous menu."
   of HomeAction: "Return to the main menu."
   of ObsAction: obsOperationDescription(button.action.operation)
+  of HotkeyAction:
+    let seqText = button.action.keys.join(" -> ")
+    if button.action.window.len > 0: "Hotkey (" & button.action.window & "): " & seqText
+    else: "Hotkey: " & seqText
   of GrokAction, ClaudeAction, FfxivAction, MicrophonesAction, DiscordAction:
     let compiled = case button.action.kind
       of GrokAction: OpenGrok
@@ -564,7 +568,7 @@ proc buttonDescription(button: ConfiguredButton, buttons: ButtonSet): string =
       DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction, HippoCieldalaesAction,
       ComfyRachaHighSteelAction, ComfyRachaAzemAction,
       ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction,
-      RachaDesktopAction, RachaGardenAction, SteamVrAction:
+      RachaDesktopAction, RachaGardenAction, SteamVrAction, FfxivMcpAction:
     namedActionDescription(button.action.kind)
 
 proc activeMixerCatalog*(): JsonNode =

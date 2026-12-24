@@ -1,7 +1,7 @@
 import
   std/[atomics, json, locks, os, osproc, streams, strformat, strutils, tables],
   ./[audio_outputs, bindings, cieldalaes, common, controls_state, discord_calls, discord_worker,
-    midi_events, obs_worker, overlay_activation, overlay_state, runtime]
+    midi_events, obs_worker, overlay_activation, overlay_state, runtime, uinput_keys]
 
 export bindings.isSteamGame
 
@@ -205,6 +205,7 @@ proc openDiscord() =
 
 const
   HippoLeapServiceName* = "hippo-leap.service"
+  FfxivMcpServiceName* = "ffxiv-mcp.service"
   HippoLeapDrainUrl* = "http://127.0.0.1:1235/admin/drain"
   SteamVrProcessNames* = ["vrstartup", "vrstartup.sh", "vrserver", "vrcompositor", "vrmonitor"]
   VrProcessNames* = ["vrstartup", "vrstartup.sh", "vrserver", "vrcompositor",
@@ -438,6 +439,33 @@ proc toggleSteamVr() =
     markSteamVrPending(ptStarting)
     launchDetached(SteamVrLaunchCommand)
 
+proc isFfxivMcpRunning*(): bool =
+  ## Report whether ffxiv-mcp.service is currently active or activating.
+  let (stateOut, stateCode) = runShellCommand(
+    "systemctl --user show -p ActiveState --value " & FfxivMcpServiceName)
+  stateCode == 0 and stateOut.strip() in ["active", "activating", "reloading"]
+
+proc toggleFfxivMcp() =
+  ## Toggle ffxiv-mcp.service on high-steel with immediate pending feedback.
+  if isFfxivMcpRunning():
+    echo "FFXIV MCP: stopping"
+    markFfxivMcpPending(ptStopping)
+    launchDetached("systemctl --user stop " & FfxivMcpServiceName)
+  else:
+    echo "FFXIV MCP: starting"
+    markFfxivMcpPending(ptStarting)
+    launchDetached("systemctl --user start " & FfxivMcpServiceName)
+
+proc runHotkeyAction(action: JsonNode) =
+  ## Emit a configured uinput hotkey sequence with optional active-window guard.
+  var chords: seq[string]
+  for item in action{"keys"}.getElems():
+    chords.add(item.getStr())
+  let
+    delayMs = action{"delayMs"}.getInt(DefaultSequenceDelayMs)
+    windowClass = action{"window"}.getStr()
+  sendKeySequence(chords, delayMs = delayMs, windowClass = windowClass)
+
 proc executeButtonAction*(action: JsonNode) =
   ## Execute an already-resolved button action without consulting the current menu.
   case action{"kind"}.getStr()
@@ -479,6 +507,10 @@ proc executeButtonAction*(action: JsonNode) =
     toggleRachaGarden()
   of "steamVr":
     toggleSteamVr()
+  of "ffxivMcp":
+    toggleFfxivMcp()
+  of "hotkey":
+    runHotkeyAction(action)
   of "mixerOverlay":
     if mixerOverlayStatus(){"visible"}.getBool(): activateMixerOverlay()
   of "obs": discard queueObsOperation(action["operation"].getStr())

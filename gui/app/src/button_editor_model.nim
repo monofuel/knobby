@@ -37,7 +37,8 @@ const
     "Claude", "FFXIV", "Microphones", "Discord mute", "Open menu", "Back", "Home", "OBS",
     "Discord deafen", "Open Discord", "Mixer overlay", "Answer voice", "Answer video",
     "Menu drawer", "Hippo Turbo", "Cieldalaes", "ComfyUI Racha (HS)", "ComfyUI Racha (Azem)",
-    "ComfyUI Monofuel (HS)", "ComfyUI Monofuel (Azem)", "Racha Desktop", "Racha Garden", "SteamVR"]
+    "ComfyUI Monofuel (HS)", "ComfyUI Monofuel (Azem)", "Racha Desktop", "Racha Garden", "SteamVR",
+    "FFXIV MCP", "Hotkey"]
   TargetLabels*: array[ButtonTarget, string] = ["Mixer", "Deck", "Both"]
   DeviceLabels*: array[ButtonDevice, string] = ["Arduino mixer", "Stream Deck"]
   StaleCode* = "stale"
@@ -149,7 +150,7 @@ proc controlStates*(kind: string): seq[string] =
   of "openDiscord": @["running", "ready"]
   of "discordAcceptVoice", "discordAcceptVideo": @["ready", "unavailable"]
   of "hippoCieldalaes", "hippoTurbo", "comfyRachaHighSteel", "comfyRachaAzem",
-      "comfyMonofuelHighSteel", "comfyMonofuelAzem", "rachaDesktop", "rachaGarden", "steamVr":
+      "comfyMonofuelHighSteel", "comfyMonofuelAzem", "rachaDesktop", "rachaGarden", "steamVr", "ffxivMcp":
     @["running", "ready", "unavailable"]
   else: @[]
 
@@ -187,6 +188,11 @@ proc describeAction*(config: JsonNode, entry: JsonNode): string =
   of HomeAction: "Return to main menu"
   of DeckMenuAction: "Open the " & config.menuTitle(action{"menu"}.getStr()) & " drawer"
   of ObsAction: "OBS: " & obsOperationLabel(entry.obsOperation())
+  of HotkeyAction:
+    var parts: seq[string]
+    for item in action{"keys"}.getElems():
+      parts.add(item.getStr())
+    "Hotkey: " & parts.join(" -> ")
   else: ActionLabels[entry.actionKind()]
 
 proc menuReferences*(config: JsonNode, id: string): seq[string] =
@@ -431,6 +437,12 @@ proc setActionKind*(model: var EditorModel, kind: ConfigActionKind) =
   of ObsAction:
     let operation = previous{"operation"}.getStr()
     action["operation"] = %(if isObsOperation(operation): operation else: ObsOperations[0])
+  of HotkeyAction:
+    let prevKeys = previous{"keys"}
+    action["keys"] = if not prevKeys.isNil and prevKeys.kind == JArray and prevKeys.len > 0:
+      prevKeys else: %*["Ctrl+Alt+Shift+1"]
+    if previous.hasKey("delayMs"): action["delayMs"] = previous["delayMs"]
+    if previous.hasKey("window"): action["window"] = previous["window"]
   else: discard
   entry["action"] = action
   model.touch()

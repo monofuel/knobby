@@ -1,6 +1,6 @@
 import
   std/[algorithm, json, os, posix, sets, strutils, unicode],
-  ./[bindings, obs_state]
+  ./[bindings, obs_state, uinput_keys]
 
 type
   ButtonConfigError* = object of ValueError
@@ -20,14 +20,18 @@ type
     ComfyMonofuelAzemAction = "comfyMonofuelAzem",
     RachaDesktopAction = "rachaDesktop",
     RachaGardenAction = "rachaGarden",
-    SteamVrAction = "steamVr"
+    SteamVrAction = "steamVr",
+    FfxivMcpAction = "ffxivMcp",
+    HotkeyAction = "hotkey"
   ButtonTarget* = enum
     TargetMixer = "mixer", TargetDeck = "deck", TargetBoth = "both"
   ButtonDevice* = enum
     MixerDevice = "mixer", DeckDevice = "deck"
   ConfiguredAction* = object
     kind*: ConfigActionKind
-    command*, menu*, operation*: string
+    command*, menu*, operation*, window*: string
+    keys*: seq[string]
+    delayMs*: int
     target*: ButtonTarget
   ConfiguredButton* = object
     key*: int
@@ -71,13 +75,13 @@ const
   MixerEntryKeys = ["key", "title", "action", "customLogic"]
   DeckEntryKeys = ["key", "title", "action", "visual", "customLogic"]
   VisualKeys = ["image", "showTitle", "builtinNumber", "states"]
-  ActionFields = ["command", "menu", "target", "operation"]
+  ActionFields = ["command", "menu", "target", "operation", "keys", "delayMs", "window"]
   NamedActionKinds* = {GrokAction, ClaudeAction, FfxivAction, MicrophonesAction, DiscordAction,
     DiscordDeafenAction, OpenDiscordAction, MixerOverlayAction,
     DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction, HippoCieldalaesAction,
     ComfyRachaHighSteelAction, ComfyRachaAzemAction,
     ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction,
-    RachaDesktopAction, RachaGardenAction, SteamVrAction}
+    RachaDesktopAction, RachaGardenAction, SteamVrAction, FfxivMcpAction}
   Sha256Initial = [0x6a09e667'u32, 0xbb67ae85'u32, 0x3c6ef372'u32, 0xa54ff53a'u32,
     0x510e527f'u32, 0x9b05688c'u32, 0x1f83d9ab'u32, 0x5be0cd19'u32]
   Sha256Rounds = [
@@ -212,7 +216,8 @@ proc parseAction(node: JsonNode, field: string, menuIds: HashSet[string]): Confi
     let used = (name == "command" and result.kind == CommandAction) or
       (name == "menu" and result.kind == DeckMenuAction) or
       (name in ["menu", "target"] and result.kind == MenuAction) or
-      (name == "operation" and result.kind == ObsAction)
+      (name == "operation" and result.kind == ObsAction) or
+      (name in ["keys", "delayMs", "window"] and result.kind == HotkeyAction)
     if node.hasKey(name) and not used:
       raise configError(join(field, name), "Field is not used by action kind " & kindText & ".")
   case result.kind
@@ -242,6 +247,31 @@ proc parseAction(node: JsonNode, field: string, menuIds: HashSet[string]): Confi
     if not isObsOperation(result.operation):
       raise configError(join(field, "operation"), "OBS operation must be one of " &
         ObsOperations.join(", ") & ".")
+  of HotkeyAction:
+    let keysNode = requireMember(node, "keys", field, JArray)
+    if keysNode.len == 0 or keysNode.len > MaxHotkeySteps:
+      raise configError(join(field, "keys"),
+        "Hotkey keys must contain 1 to " & $MaxHotkeySteps & " chord strings.")
+    for index, elem in keysNode.elems:
+      if elem.kind != JString:
+        raise configError(join(field, "keys[" & $index & "]"), "Hotkey chord must be a string.")
+      let chord = elem.getStr().strip()
+      try:
+        validateChord(chord)
+      except ValueError as err:
+        raise configError(join(field, "keys[" & $index & "]"), err.msg)
+      result.keys.add(chord)
+    if node.hasKey("delayMs"):
+      let delayVal = requireMember(node, "delayMs", field, JInt).getBiggestInt()
+      if delayVal notin 0'i64..int64(MaxHotkeyDelayMs):
+        raise configError(join(field, "delayMs"),
+          "Hotkey delayMs must be between 0 and " & $MaxHotkeyDelayMs & ".")
+      result.delayMs = int(delayVal)
+    if node.hasKey("window"):
+      let winText = requireMember(node, "window", field, JString).getStr().strip()
+      if winText.len > MaxWindowFilterBytes or '\0' in winText or validateUtf8(winText) >= 0:
+        raise configError(join(field, "window"), "Hotkey window filter must be valid UTF-8.")
+      result.window = winText
   else:
     discard
 
@@ -386,6 +416,10 @@ proc actionJson*(action: ConfiguredAction): JsonNode =
     result["target"] = %($action.target)
   of DeckMenuAction: result["menu"] = %action.menu
   of ObsAction: result["operation"] = %action.operation
+  of HotkeyAction:
+    result["keys"] = %action.keys
+    if action.delayMs > 0: result["delayMs"] = %action.delayMs
+    if action.window.len > 0: result["window"] = %action.window
   else: discard
 
 proc canonicalEntry(entry: JsonNode, button: ConfiguredButton, device: ButtonDevice): JsonNode =
@@ -511,11 +545,12 @@ proc namedActionDescription*(kind: ConfigActionKind): string =
   of RachaDesktopAction: "Toggle Racha Desktop 3D companion on or off."
   of RachaGardenAction: "Toggle 3-monitor Japanese garden wallpaper on or off."
   of SteamVrAction: "Toggle SteamVR on or off."
+  of FfxivMcpAction: "Toggle FFXIV MCP dashboard service on or off."
   else: ""
 
 proc isQueuedAction*(kind: ConfigActionKind): bool =
   ## Report whether an action runs on the action worker rather than navigating.
-  kind in {CommandAction, ObsAction} or kind in NamedActionKinds
+  kind in {CommandAction, ObsAction, HotkeyAction} or kind in NamedActionKinds
 
 proc encodeLastApplied*(config: JsonNode): string =
   ## Encode the recovery record for the configuration most recently applied.

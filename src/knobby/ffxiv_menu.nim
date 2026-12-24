@@ -1,197 +1,363 @@
+## Pure Stream Deck FFXIV submenu hierarchy: launch, HUD layouts, job switchers, live MCP toggle, dashboard, and tools.
+
 import
-  std/[json, os, tables],
-  ./[button_config, games_menu]
+  std/[json, strutils, tables],
+  ./button_config
 
 const
+  FfxivGamesMenuId* = "games"
+  FfxivGamesKey* = 2
   FfxivMenuId* = "ffxiv"
+  FfxivJobsMenuId* = "ffxiv-jobs"
+  FfxivHealerMenuId* = "ffxiv-jobs-healer"
+  FfxivMeleeMenuId* = "ffxiv-jobs-melee"
+  FfxivRangedMenuId* = "ffxiv-jobs-ranged"
+  FfxivCrafterMenuId* = "ffxiv-jobs-crafter"
   FfxivDashMenuId* = "ffxiv-dash"
   FfxivLinksMenuId* = "ffxiv-links"
   FfxivToolsMenuId* = "ffxiv-tools"
-  FfxivGamesKey* = 2
-  FfxivBackKey* = 15
-  FfxivDashboardBaseUrl* = "http://localhost:4242/"
-  FfxivConfigDir* = "/home/monofuel/.xlcore/ffxivConfig"
-  FfxivLogsDir* = "/home/monofuel/.xlcore/logs"
-  FfxivMcpService* = "ffxiv-mcp.service"
-  FfxivMenuArtwork* = [
-    "ffxiv/menu",
-    "ffxiv/start",
-    "ffxiv/dashboard",
-    "ffxiv/dash-menu",
-    "ffxiv/links-menu",
-    "ffxiv/tools-menu",
-    "ffxiv/overview",
-    "ffxiv/quests",
-    "ffxiv/gathering",
-    "ffxiv/inventory",
-    "ffxiv/market",
-    "ffxiv/island",
-    "ffxiv/achievements",
-    "ffxiv/goldsaucer",
-    "ffxiv/keybound",
-    "ffxiv/occult",
-    "ffxiv/cosmic",
-    "ffxiv/universalis",
-    "ffxiv/garland",
-    "ffxiv/teamcraft",
-    "ffxiv/wiki",
-    "ffxiv/lodestone",
-    "ffxiv/eorzea-db",
-    "ffxiv/mcp-restart",
-    "ffxiv/mcp-start",
-    "ffxiv/mcp-stop",
-    "ffxiv/config-dir",
-    "ffxiv/logs-dir"
+
+  FfxivAllMenuIds* = [
+    FfxivMenuId, FfxivJobsMenuId,
+    FfxivHealerMenuId, FfxivMeleeMenuId, FfxivRangedMenuId, FfxivCrafterMenuId,
+    FfxivDashMenuId, FfxivLinksMenuId, FfxivToolsMenuId
   ]
 
-type
-  FfxivMenuEntry* = tuple[key: int, title: string, action: JsonNode, art: string]
+  FfxivWindowClass* = "ffxiv_dx11.exe"
+  FfxivJobSequenceDelayMs* = 100
+  FfxivDashBaseUrl* = "http://localhost:4242/"
+  FfxivMcpPrefix* = "ffxiv/mcp"
 
-proc openUrlCommand*(url: string): string =
-  ## Build an xdg-open shell command for one URL or local directory.
-  "xdg-open " & quoteShell(url)
-
-proc ffxivDashboardUrl*(tab = ""): string =
-  ## Return the local FFXIV dashboard URL, optionally targeting a specific tab hash.
-  if tab.len > 0: FfxivDashboardBaseUrl & "#" & tab
-  else: FfxivDashboardBaseUrl
-
-proc ffxivMcpServiceCommand*(operation: string): string =
-  ## Build a systemd user control command for the FFXIV MCP service.
-  "systemctl --user " & operation & " " & FfxivMcpService
-
-proc ffxivMainEntries*(): seq[FfxivMenuEntry] =
-  ## Return the top-level FFXIV submenu entries: launch, dashboard, quick tabs, and nested submenus.
-  @[
-    (2, "Start FFXIV", %*{"kind": "ffxiv"}, "ffxiv/start"),
-    (3, "Dashboard", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl())}, "ffxiv/dashboard"),
-    (4, "Dash Tabs", %*{"kind": "menu", "menu": FfxivDashMenuId, "target": "deck"}, "ffxiv/dash-menu"),
-    (6, "Links", %*{"kind": "menu", "menu": FfxivLinksMenuId, "target": "deck"}, "ffxiv/links-menu"),
-    (7, "Tools", %*{"kind": "menu", "menu": FfxivToolsMenuId, "target": "deck"}, "ffxiv/tools-menu"),
-    (8, "Quests", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("quests"))}, "ffxiv/quests"),
-    (9, "Gathering", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("gathering"))}, "ffxiv/gathering"),
-    (10, "Island", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("island"))}, "ffxiv/island")
+  HudLayoutChords* = [
+    "Ctrl+Alt+Shift+1",
+    "Ctrl+Alt+Shift+2",
+    "Ctrl+Alt+Shift+3",
+    "Ctrl+Alt+Shift+4"
   ]
 
-proc ffxivDashEntries*(): seq[FfxivMenuEntry] =
-  ## Return direct tab-launch buttons for the nested FFXIV Dashboard submenu.
-  @[
-    (2, "Overview", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("overview"))}, "ffxiv/overview"),
-    (3, "Quests", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("quests"))}, "ffxiv/quests"),
-    (4, "Gathering", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("gathering"))}, "ffxiv/gathering"),
-    (6, "Inventory", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("inventory"))}, "ffxiv/inventory"),
-    (7, "Market", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("market"))}, "ffxiv/market"),
-    (8, "Island", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("island"))}, "ffxiv/island"),
-    (9, "Achievements", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("achievements"))}, "ffxiv/achievements"),
-    (10, "Gold Saucer", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("goldsaucer"))}, "ffxiv/goldsaucer"),
-    (11, "Keybound", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("keybound"))}, "ffxiv/keybound"),
-    (12, "Occult", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("occult"))}, "ffxiv/occult"),
-    (13, "Cosmic", %*{"kind": "command", "command": openUrlCommand(ffxivDashboardUrl("cosmic"))}, "ffxiv/cosmic")
+  HealerMenuChord* = "Ctrl+Alt+Shift+5"
+  CrafterMenuChord* = "Ctrl+Alt+Shift+6"
+  MeleeMenuChord* = "Ctrl+Alt+Shift+7"
+  RangedMenuChord* = "Ctrl+Alt+Shift+8"
+
+  Bar8SlotChords* = [
+    "Ctrl+Alt+Shift+A", # Slot 1
+    "Ctrl+Alt+Shift+B", # Slot 2
+    "Ctrl+Alt+Shift+C", # Slot 3
+    "Ctrl+Alt+Shift+D", # Slot 4
+    "Ctrl+Alt+Shift+E", # Slot 5
+    "Ctrl+Alt+Shift+F", # Slot 6
+    "Ctrl+Alt+Shift+G", # Slot 7
+    "Ctrl+Alt+Shift+H", # Slot 8
+    "Ctrl+Alt+Shift+I", # Slot 9
+    "Ctrl+Alt+Shift+J", # Slot 10
+    "Ctrl+Alt+Shift+K", # Slot 11
+    "Ctrl+Alt+Shift+L"  # Slot 12
   ]
 
-proc ffxivLinksEntries*(): seq[FfxivMenuEntry] =
-  ## Return reference web links for the nested FFXIV Links submenu.
-  @[
-    (2, "Universalis", %*{"kind": "command", "command": openUrlCommand("https://universalis.app/")}, "ffxiv/universalis"),
-    (3, "Garland", %*{"kind": "command", "command": openUrlCommand("https://www.garlandtools.org/db/")}, "ffxiv/garland"),
-    (4, "Teamcraft", %*{"kind": "command", "command": openUrlCommand("https://ffxivteamcraft.com/")}, "ffxiv/teamcraft"),
-    (6, "FFXIV Wiki", %*{"kind": "command", "command": openUrlCommand("https://ffxiv.consolegameswiki.com/wiki/FF14_Wiki")}, "ffxiv/wiki"),
-    (7, "Lodestone", %*{"kind": "command", "command": openUrlCommand("https://na.finalfantasyxiv.com/lodestone/")}, "ffxiv/lodestone"),
-    (8, "Eorzea DB", %*{"kind": "command", "command": openUrlCommand("https://na.finalfantasyxiv.com/lodestone/playguide/db/")}, "ffxiv/eorzea-db")
+  FfxivDashTabs* = [
+    (key: 2, title: "Overview", hash: "overview", art: "ffxiv/overview"),
+    (key: 3, title: "Quests", hash: "quests", art: "ffxiv/quests"),
+    (key: 4, title: "Gathering", hash: "gathering", art: "ffxiv/gathering"),
+    (key: 6, title: "Inventory", hash: "inventory", art: "ffxiv/inventory"),
+    (key: 7, title: "Market", hash: "market", art: "ffxiv/market"),
+    (key: 8, title: "Island", hash: "island", art: "ffxiv/island"),
+    (key: 9, title: "Achievements", hash: "achievements", art: "ffxiv/achievements"),
+    (key: 10, title: "Gold Saucer", hash: "goldsaucer", art: "ffxiv/goldsaucer"),
+    (key: 11, title: "Keybound", hash: "keybound", art: "ffxiv/keybound"),
+    (key: 12, title: "Occult", hash: "occult", art: "ffxiv/occult"),
+    (key: 13, title: "Cosmic", hash: "cosmic", art: "ffxiv/cosmic")
   ]
 
-proc ffxivToolsEntries*(): seq[FfxivMenuEntry] =
-  ## Return local service and config folder controls for the nested FFXIV Tools submenu.
-  @[
-    (2, "Restart MCP", %*{"kind": "command", "command": ffxivMcpServiceCommand("restart")}, "ffxiv/mcp-restart"),
-    (3, "Start MCP", %*{"kind": "command", "command": ffxivMcpServiceCommand("start")}, "ffxiv/mcp-start"),
-    (4, "Stop MCP", %*{"kind": "command", "command": ffxivMcpServiceCommand("stop")}, "ffxiv/mcp-stop"),
-    (6, "Config Dir", %*{"kind": "command", "command": openUrlCommand(FfxivConfigDir)}, "ffxiv/config-dir"),
-    (7, "Logs Dir", %*{"kind": "command", "command": openUrlCommand(FfxivLogsDir)}, "ffxiv/logs-dir")
+  FfxivWebLinks* = [
+    (key: 2, title: "Universalis", url: "https://universalis.app/", art: "ffxiv/universalis"),
+    (key: 3, title: "Garland", url: "https://www.garlandtools.org/db/", art: "ffxiv/garland"),
+    (key: 4, title: "Teamcraft", url: "https://ffxivteamcraft.com/", art: "ffxiv/teamcraft"),
+    (key: 6, title: "FFXIV Wiki", url: "https://ffxiv.consolegameswiki.com/wiki/FF14_Wiki", art: "ffxiv/wiki"),
+    (key: 7, title: "Lodestone", url: "https://na.finalfantasyxiv.com/lodestone/", art: "ffxiv/lodestone"),
+    (key: 8, title: "Eorzea DB", url: "https://na.finalfantasyxiv.com/lodestone/playguide/db/", art: "ffxiv/eorzea-db")
   ]
 
-proc ffxivFace(key: int, title: string, action: JsonNode, image: string): JsonNode =
-  ## Build an ordinary editable FFXIV button with labeled pixel-art icon.
+  FfxivHealerJobs* = [
+    (key: 2, title: "Sage", slot: 1, art: "ffxiv/job-sge"),
+    (key: 3, title: "White Mage", slot: 2, art: "ffxiv/job-whm"),
+    (key: 4, title: "Scholar", slot: 3, art: "ffxiv/job-sch"),
+    (key: 6, title: "Astrologian", slot: 4, art: "ffxiv/job-ast")
+  ]
+
+  FfxivMeleeJobs* = [
+    (key: 2, title: "Paladin", slot: 1, art: "ffxiv/job-pld"),
+    (key: 3, title: "Warrior", slot: 2, art: "ffxiv/job-war"),
+    (key: 4, title: "Dark Knight", slot: 3, art: "ffxiv/job-drk"),
+    (key: 6, title: "Gunbreaker", slot: 4, art: "ffxiv/job-gnb"),
+    (key: 7, title: "Dragoon", slot: 5, art: "ffxiv/job-drg"),
+    (key: 8, title: "Monk", slot: 6, art: "ffxiv/job-mnk"),
+    (key: 9, title: "Ninja", slot: 7, art: "ffxiv/job-nin"),
+    (key: 10, title: "Samurai", slot: 8, art: "ffxiv/job-sam"),
+    (key: 11, title: "Reaper", slot: 9, art: "ffxiv/job-rpr"),
+    (key: 12, title: "Viper", slot: 10, art: "ffxiv/job-vpr")
+  ]
+
+  FfxivRangedJobs* = [
+    (key: 2, title: "Bard", slot: 1, art: "ffxiv/job-brd"),
+    (key: 3, title: "Machinist", slot: 2, art: "ffxiv/job-mch"),
+    (key: 4, title: "Dancer", slot: 3, art: "ffxiv/job-dnc"),
+    (key: 6, title: "Black Mage", slot: 4, art: "ffxiv/job-blm"),
+    (key: 7, title: "Summoner", slot: 5, art: "ffxiv/job-smn"),
+    (key: 8, title: "Red Mage", slot: 6, art: "ffxiv/job-rdm"),
+    (key: 9, title: "Pictomancer", slot: 7, art: "ffxiv/job-pct"),
+    (key: 10, title: "Blue Mage", slot: 12, art: "ffxiv/job-blu"),
+    (key: 11, title: "Beastmaster", slot: 11, art: "ffxiv/job-bst")
+  ]
+
+  FfxivCrafterJobs* = [
+    (key: 2, title: "Carpenter", slot: 1, art: "ffxiv/job-crp"),
+    (key: 3, title: "Blacksmith", slot: 2, art: "ffxiv/job-bsm"),
+    (key: 4, title: "Weaver", slot: 3, art: "ffxiv/job-wvr"),
+    (key: 6, title: "Armorer", slot: 4, art: "ffxiv/job-arm"),
+    (key: 7, title: "Goldsmith", slot: 5, art: "ffxiv/job-gsm"),
+    (key: 8, title: "Leatherworker", slot: 6, art: "ffxiv/job-ltw"),
+    (key: 9, title: "Alchemist", slot: 7, art: "ffxiv/job-alc"),
+    (key: 10, title: "Culinarian", slot: 8, art: "ffxiv/job-cul"),
+    (key: 11, title: "Miner", slot: 9, art: "ffxiv/job-min"),
+    (key: 12, title: "Botanist", slot: 10, art: "ffxiv/job-btn"),
+    (key: 13, title: "Fisher", slot: 11, art: "ffxiv/job-fsh")
+  ]
+
+  FfxivStaticArtwork* = [
+    "ffxiv/menu", "ffxiv/start", "ffxiv/dashboard",
+    "ffxiv/jobs-menu", "ffxiv/jobs-healer", "ffxiv/jobs-melee", "ffxiv/jobs-ranged", "ffxiv/jobs-crafter",
+    "ffxiv/dash-menu", "ffxiv/links-menu", "ffxiv/tools-menu",
+    "ffxiv/hud-1", "ffxiv/hud-2", "ffxiv/hud-3", "ffxiv/hud-4",
+    "ffxiv/job-sge", "ffxiv/job-whm", "ffxiv/job-sch", "ffxiv/job-ast",
+    "ffxiv/job-pld", "ffxiv/job-war", "ffxiv/job-drk", "ffxiv/job-gnb",
+    "ffxiv/job-drg", "ffxiv/job-mnk", "ffxiv/job-nin", "ffxiv/job-sam", "ffxiv/job-rpr", "ffxiv/job-vpr",
+    "ffxiv/job-brd", "ffxiv/job-mch", "ffxiv/job-dnc", "ffxiv/job-blm", "ffxiv/job-smn", "ffxiv/job-rdm",
+    "ffxiv/job-pct", "ffxiv/job-blu", "ffxiv/job-bst",
+    "ffxiv/job-crp", "ffxiv/job-bsm", "ffxiv/job-wvr", "ffxiv/job-arm", "ffxiv/job-gsm", "ffxiv/job-ltw",
+    "ffxiv/job-alc", "ffxiv/job-cul", "ffxiv/job-min", "ffxiv/job-btn", "ffxiv/job-fsh",
+    "ffxiv/overview", "ffxiv/quests", "ffxiv/gathering", "ffxiv/inventory",
+    "ffxiv/market", "ffxiv/island", "ffxiv/achievements", "ffxiv/goldsaucer",
+    "ffxiv/keybound", "ffxiv/occult", "ffxiv/cosmic",
+    "ffxiv/universalis", "ffxiv/garland", "ffxiv/teamcraft", "ffxiv/wiki",
+    "ffxiv/lodestone", "ffxiv/eorzea-db",
+    "ffxiv/config-dir", "ffxiv/logs-dir"
+  ]
+
+proc ffxivArtworkNames*(): seq[string] =
+  ## List every artwork asset name required by the FFXIV Stream Deck menu hierarchy.
+  for name in FfxivStaticArtwork:
+    result.add(name)
+  result.add(FfxivMcpPrefix)
+  result.add(FfxivMcpPrefix & "-ready")
+  result.add(FfxivMcpPrefix & "-running")
+  result.add(FfxivMcpPrefix & "-unavailable")
+
+proc ffxivDashTabCommand*(hash: string): string =
+  ## Build the xdg-open command that opens the FFXIV dashboard directly to a specific tab.
+  "xdg-open '" & FfxivDashBaseUrl & "#" & hash & "'"
+
+proc staticFace(key: int, title: string, action: JsonNode, image: string): JsonNode =
+  ## Construct a static Stream Deck button face with pixel-art artwork.
   %*{"key": key, "title": title, "action": action,
     "visual": {"image": image, "showTitle": false}}
 
-proc ensureSubmenu(config: JsonNode, id, title: string, entries: seq[FfxivMenuEntry],
-    artwork: Table[string, string], home, toggle, back: JsonNode) =
-  ## Create or idempotently update one FFXIV submenu while preserving user edits.
-  var existing: JsonNode
-  for menu in config["menus"]:
-    if menu["id"].getStr() == id:
-      existing = menu
-  if existing.isNil:
-    var deck = newJArray()
-    deck.add(parseJson($home))
-    deck.add(parseJson($toggle))
-    for (key, label, action, art) in entries:
-      deck.add(ffxivFace(key, label, action, artwork[art]))
-    if back["action"]{"kind"}.getStr() == "back":
-      deck.add(parseJson($back))
-    config["menus"].add(%*{"id": id, "title": title, "mixer": [], "deck": deck})
-    return
+proc statefulMcpFace(key: int, artwork: Table[string, string]): JsonNode =
+  ## Construct the single live-status FFXIV MCP toggle button face.
+  %*{"key": key, "title": "FFXIV MCP", "customLogic": true,
+    "action": {"kind": "ffxivMcp"},
+    "visual": {
+      "image": artwork[FfxivMcpPrefix],
+      "showTitle": false,
+      "states": {
+        "running": artwork[FfxivMcpPrefix & "-running"],
+        "ready": artwork[FfxivMcpPrefix & "-ready"],
+        "unavailable": artwork[FfxivMcpPrefix & "-unavailable"]
+      }
+    }}
 
-  for (key, label, action, art) in entries:
-    var
-      hasAction = false
-      keyIndex = -1
-    for index, button in existing["deck"].elems:
-      if button["action"] == action:
-        hasAction = true
-      if button["key"].getInt() == key:
-        keyIndex = index
-    if not hasAction:
-      if keyIndex >= 0 and existing["deck"][keyIndex]["action"]{"kind"}.getStr() != "none":
-        raise newException(ValueError, title & " key " & $key & " is occupied by a custom button.")
-      let btn = ffxivFace(key, label, action, artwork[art])
-      if keyIndex >= 0: existing["deck"].elems[keyIndex] = btn
-      else: existing["deck"].add(btn)
+proc hudFace(key, layoutNum: int, artwork: Table[string, string]): JsonNode =
+  ## Construct a native FFXIV HUD layout hotkey button guarded by the FFXIV window class.
+  staticFace(key, "HUD " & $layoutNum,
+    %*{"kind": "hotkey", "keys": [HudLayoutChords[layoutNum - 1]], "window": FfxivWindowClass},
+    artwork["ffxiv/hud-" & $layoutNum])
 
-proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string]): JsonNode =
-  ## Upgrade Games key 2 to the FFXIV submenu with Start FFXIV and nested Dashboard/Links/Tools submenus.
+proc jobFace(key: int, title, roleChord: string, bar8Slot: int, image: string): JsonNode =
+  ## Construct a 2-step FFXIV job-switch button driving the role menu bar and shared Bar 8 slot.
+  staticFace(key, title,
+    %*{"kind": "hotkey",
+      "keys": [roleChord, Bar8SlotChords[bar8Slot - 1]],
+      "delayMs": FfxivJobSequenceDelayMs,
+      "window": FfxivWindowClass},
+    image)
+
+proc menuLinkFace(key: int, title, menuId, image: string): JsonNode =
+  ## Construct a Deck-only submenu navigation face.
+  staticFace(key, title, %*{"kind": "menu", "menu": menuId, "target": "deck"}, image)
+
+proc commandFace(key: int, title, command, image: string): JsonNode =
+  ## Construct a shell-command button face.
+  staticFace(key, title, %*{"kind": "command", "command": command}, image)
+
+proc backFace(key: int): JsonNode =
+  ## Construct the standard Back navigation face on key 15.
+  %*{"key": key, "title": BackTitle, "action": {"kind": "back"},
+    "visual": {"showTitle": true}}
+
+proc upsertMenu(menus: JsonNode, menuNode: JsonNode) =
+  ## Insert a menu or replace an existing FFXIV-owned menu with the same ID.
+  let targetId = menuNode["id"].getStr()
+  for index, existing in menus.elems:
+    if existing{"id"}.getStr() == targetId:
+      menus.elems[index] = menuNode
+      return
+  menus.add(menuNode)
+
+proc findMenu(menus: JsonNode, id: string): JsonNode =
+  ## Return the menu with the given ID, or nil when absent.
+  for menu in menus:
+    if menu{"id"}.getStr() == id:
+      return menu
+  nil
+
+proc hasLegacyMcpButtons(toolsMenu: JsonNode): bool =
+  ## Detect older FFXIV Tools menus that used separate Restart/Start/Stop commands.
+  if toolsMenu.isNil:
+    return false
+  for btn in toolsMenu{"deck"}.getElems():
+    let cmd = btn{"action"}{"command"}.getStr()
+    if "systemctl --user restart ffxiv-mcp.service" in cmd or
+        "systemctl --user start ffxiv-mcp.service" in cmd:
+      return true
+  false
+
+proc buildJobRoleMenu(id, title, roleChord: string,
+    jobs: openArray[tuple[key: int, title: string, slot: int, art: string]],
+    home, toggle: JsonNode, artwork: Table[string, string]): JsonNode =
+  ## Build a single-page job submenu under Home1/Menu5/Back15 navigation.
+  var deck = newJArray()
+  deck.add(parseJson($home))
+  deck.add(parseJson($toggle))
+  for job in jobs:
+    deck.add(jobFace(job.key, job.title, roleChord, job.slot, artwork[job.art]))
+  deck.add(backFace(15))
+  %*{"id": id, "title": title, "mixer": [], "deck": deck}
+
+proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
+    homeDir = "/home/monofuel", refresh = false): JsonNode =
+  ## Upgrade Games key 2 to the FFXIV submenu hierarchy with Start, HUD 1-4, Jobs, live MCP toggle, Dash, Links, and Tools.
   result = parseJson($source)
-  var games, existing: JsonNode
-  for menu in result["menus"]:
-    if menu["id"].getStr() == GamesMenuId: games = menu
-    if menu["id"].getStr() == FfxivMenuId: existing = menu
+  let
+    games = findMenu(result["menus"], FfxivGamesMenuId)
+    existingFfxiv = findMenu(result["menus"], FfxivMenuId)
+    existingJobs = findMenu(result["menus"], FfxivJobsMenuId)
+    existingTools = findMenu(result["menus"], FfxivToolsMenuId)
   if games.isNil:
-    raise newException(ValueError, "FFXIV menu requires the Games menu.")
+    raise newException(ValueError, "Games menu is missing.")
 
   let
-    menuAction = %*{"kind": "menu", "menu": FfxivMenuId, "target": "deck"}
-    legacyAction = %*{"kind": "ffxiv"}
-  var gamesSlot = -1
-  for index, button in games["deck"].elems:
-    if button["key"].getInt() == FfxivGamesKey:
-      gamesSlot = index
-      let act = button["action"]
-      if act != menuAction and act != legacyAction and act{"kind"}.getStr() != "none":
-        raise newException(ValueError, "Games key 2 contains a custom action; refusing to replace it.")
+    ffxivMenuAction = %*{"kind": "menu", "menu": FfxivMenuId, "target": "deck"}
+    legacyFfxivAction = %*{"kind": "ffxiv"}
+  var keySlot = -1
+  for index, btn in games["deck"].elems:
+    if btn{"key"}.getInt() == FfxivGamesKey:
+      keySlot = index
+      let act = btn{"action"}
+      if act != ffxivMenuAction and act != legacyFfxivAction and act{"kind"}.getStr() != "none":
+        raise newException(ValueError, "Games key 2 is occupied by an unrelated action; refusing to replace it.")
 
-  if not existing.isNil and (gamesSlot < 0 or
-      (games["deck"][gamesSlot]["action"] != menuAction and
-       games["deck"][gamesSlot]["action"] != legacyAction)):
-    raise newException(ValueError, "An unrelated FFXIV menu already exists.")
+  let needsUpgrade = existingFfxiv.isNil or existingJobs.isNil or hasLegacyMcpButtons(existingTools) or refresh
+  if not needsUpgrade:
+    if keySlot < 0 or games["deck"][keySlot]{"action"} != ffxivMenuAction:
+      raise newException(ValueError, "An unrelated FFXIV menu already exists.")
+    return canonicalButtonConfig(result)
 
   let
     home = parseJson($buttonAt(result, "deck-navigation", "deck", 1))
     toggle = parseJson($buttonAt(result, "obs", "deck", 5))
-    back = parseJson($buttonAt(result, GamesMenuId, "deck", FfxivBackKey))
   if home["action"] != %*{"kind": "menu", "menu": result["root"], "target": "deck"} or
       toggle["action"]{"kind"}.getStr() != "deckMenu":
-    raise newException(ValueError, "FFXIV menu requires Home1/Menu5 navigation.")
+    raise newException(ValueError, "FFXIV menu requires the existing Home1/Menu5 navigation.")
 
-  ensureSubmenu(result, FfxivMenuId, "FFXIV", ffxivMainEntries(), artwork, home, toggle, back)
-  ensureSubmenu(result, FfxivDashMenuId, "FFXIV Dash", ffxivDashEntries(), artwork, home, toggle, back)
-  ensureSubmenu(result, FfxivLinksMenuId, "FFXIV Links", ffxivLinksEntries(), artwork, home, toggle, back)
-  ensureSubmenu(result, FfxivToolsMenuId, "FFXIV Tools", ffxivToolsEntries(), artwork, home, toggle, back)
+  # Main FFXIV submenu.
+  var ffxivDeck = newJArray()
+  ffxivDeck.add(parseJson($home))
+  ffxivDeck.add(staticFace(2, "Start FFXIV", %*{"kind": "ffxiv"}, artwork["ffxiv/start"]))
+  ffxivDeck.add(menuLinkFace(3, "Jobs", FfxivJobsMenuId, artwork["ffxiv/jobs-menu"]))
+  ffxivDeck.add(menuLinkFace(4, "Dash Tabs", FfxivDashMenuId, artwork["ffxiv/dash-menu"]))
+  ffxivDeck.add(parseJson($toggle))
+  ffxivDeck.add(hudFace(6, 1, artwork))
+  ffxivDeck.add(hudFace(7, 2, artwork))
+  ffxivDeck.add(hudFace(8, 3, artwork))
+  ffxivDeck.add(hudFace(9, 4, artwork))
+  ffxivDeck.add(statefulMcpFace(10, artwork))
+  ffxivDeck.add(commandFace(11, "Dashboard", "xdg-open " & FfxivDashBaseUrl, artwork["ffxiv/dashboard"]))
+  ffxivDeck.add(commandFace(12, "Quests", ffxivDashTabCommand("quests"), artwork["ffxiv/quests"]))
+  ffxivDeck.add(menuLinkFace(13, "Links", FfxivLinksMenuId, artwork["ffxiv/links-menu"]))
+  ffxivDeck.add(menuLinkFace(14, "Tools", FfxivToolsMenuId, artwork["ffxiv/tools-menu"]))
+  ffxivDeck.add(backFace(15))
+  upsertMenu(result["menus"], %*{"id": FfxivMenuId, "title": "FFXIV", "mixer": [], "deck": ffxivDeck})
 
-  let entry = ffxivFace(FfxivGamesKey, "FFXIV", menuAction, artwork["ffxiv/menu"])
-  if gamesSlot < 0:
+  # Jobs hub submenu (role menus + quick mains).
+  var jobsDeck = newJArray()
+  jobsDeck.add(parseJson($home))
+  jobsDeck.add(menuLinkFace(2, "Healers", FfxivHealerMenuId, artwork["ffxiv/jobs-healer"]))
+  jobsDeck.add(menuLinkFace(3, "Tanks & Melee", FfxivMeleeMenuId, artwork["ffxiv/jobs-melee"]))
+  jobsDeck.add(menuLinkFace(4, "Ranged & Magic", FfxivRangedMenuId, artwork["ffxiv/jobs-ranged"]))
+  jobsDeck.add(parseJson($toggle))
+  jobsDeck.add(menuLinkFace(6, "Craft & Gather", FfxivCrafterMenuId, artwork["ffxiv/jobs-crafter"]))
+  jobsDeck.add(jobFace(7, "Sage", HealerMenuChord, 1, artwork["ffxiv/job-sge"]))
+  jobsDeck.add(jobFace(8, "White Mage", HealerMenuChord, 2, artwork["ffxiv/job-whm"]))
+  jobsDeck.add(jobFace(9, "Miner", CrafterMenuChord, 9, artwork["ffxiv/job-min"]))
+  jobsDeck.add(jobFace(10, "Botanist", CrafterMenuChord, 10, artwork["ffxiv/job-btn"]))
+  jobsDeck.add(backFace(15))
+  upsertMenu(result["menus"], %*{"id": FfxivJobsMenuId, "title": "FFXIV Jobs", "mixer": [], "deck": jobsDeck})
+
+  # Four role job submenus matching Bar 9 role macros -> Bar 8 slots.
+  upsertMenu(result["menus"], buildJobRoleMenu(
+    FfxivHealerMenuId, "FFXIV Healers", HealerMenuChord, FfxivHealerJobs, home, toggle, artwork))
+  upsertMenu(result["menus"], buildJobRoleMenu(
+    FfxivMeleeMenuId, "FFXIV Tank/Melee", MeleeMenuChord, FfxivMeleeJobs, home, toggle, artwork))
+  upsertMenu(result["menus"], buildJobRoleMenu(
+    FfxivRangedMenuId, "FFXIV Ranged/Magic", RangedMenuChord, FfxivRangedJobs, home, toggle, artwork))
+  upsertMenu(result["menus"], buildJobRoleMenu(
+    FfxivCrafterMenuId, "FFXIV Craft/Gather", CrafterMenuChord, FfxivCrafterJobs, home, toggle, artwork))
+
+  # Dashboard tabs submenu.
+  var dashDeck = newJArray()
+  dashDeck.add(parseJson($home))
+  dashDeck.add(parseJson($toggle))
+  for tab in FfxivDashTabs:
+    dashDeck.add(commandFace(tab.key, tab.title, ffxivDashTabCommand(tab.hash), artwork[tab.art]))
+  dashDeck.add(backFace(15))
+  upsertMenu(result["menus"], %*{"id": FfxivDashMenuId, "title": "FFXIV Dash", "mixer": [], "deck": dashDeck})
+
+  # Web links submenu.
+  var linksDeck = newJArray()
+  linksDeck.add(parseJson($home))
+  linksDeck.add(parseJson($toggle))
+  for link in FfxivWebLinks:
+    linksDeck.add(commandFace(link.key, link.title, "xdg-open " & link.url, artwork[link.art]))
+  linksDeck.add(backFace(15))
+  upsertMenu(result["menus"], %*{"id": FfxivLinksMenuId, "title": "FFXIV Links", "mixer": [], "deck": linksDeck})
+
+  # Tools submenu with single live-status FFXIV MCP toggle + local directories.
+  var toolsDeck = newJArray()
+  toolsDeck.add(parseJson($home))
+  toolsDeck.add(statefulMcpFace(2, artwork))
+  toolsDeck.add(commandFace(3, "Config Dir", "xdg-open " & homeDir & "/.xlcore/ffxivConfig",
+    artwork["ffxiv/config-dir"]))
+  toolsDeck.add(commandFace(4, "Logs Dir", "xdg-open " & homeDir & "/.xlcore/logs",
+    artwork["ffxiv/logs-dir"]))
+  toolsDeck.add(parseJson($toggle))
+  toolsDeck.add(backFace(15))
+  upsertMenu(result["menus"], %*{"id": FfxivToolsMenuId, "title": "FFXIV Tools", "mixer": [], "deck": toolsDeck})
+
+  # Upgrade Games key 2 to open the FFXIV submenu.
+  let entry = menuLinkFace(FfxivGamesKey, "FFXIV", FfxivMenuId, artwork["ffxiv/menu"])
+  if keySlot < 0:
     games["deck"].add(entry)
-  elif games["deck"][gamesSlot]["action"] != menuAction:
-    games["deck"].elems[gamesSlot] = entry
+  else:
+    games["deck"].elems[keySlot] = entry
 
-  validateButtonConfig(result)
+  result = canonicalButtonConfig(result)
