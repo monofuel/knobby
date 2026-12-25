@@ -18,18 +18,22 @@ type
     error*: string
   FastAbsorbControl* = object
     observed*: FastAbsorbSnapshot
-    observedAt*, deadline*: int64
+    observedAt*, lastAttemptAt*, deadline*: int64
+    consecutiveFailures*: int
     targetEnabled*: bool
     queued*: bool
 
 const
   SwitchyardFastAbsorbUrl* = "https://switchyard.mle.monofuel.dev/observability/v1/fast-absorb"
-  HttpTimeoutMs = 3000
-  CurlMaxTime = "2"
-  FreshMs = 15_000
+  HttpTimeoutMs = 6500
+  CurlConnectTimeout = "2"
+  CurlMaxTime = "5"
+  FreshMs* = 30_000
   PendingMs = 10_000
   PollMs = 5_000
+  RetryPollMs = 2_000
   TransitionMs = 1_000
+  MaxTransientFailures* = 3
 
 var
   lock: Lock
@@ -73,7 +77,8 @@ proc probeFastAbsorb*(run: FastAbsorbCommand = runAudioCommand,
     url = SwitchyardFastAbsorbUrl): FastAbsorbSnapshot =
   ## Query Switchyard fast-absorb state via a bounded GET request.
   let body = run("curl",
-    @["-fsS", "--max-time", CurlMaxTime, "-H", "Accept: application/json", url],
+    @["-fsS", "--connect-timeout", CurlConnectTimeout, "--max-time", CurlMaxTime,
+      "-H", "Accept: application/json", url],
     HttpTimeoutMs)
   result = parseFastAbsorbResponse(body)
 
@@ -83,8 +88,8 @@ proc setFastAbsorb*(enabled: bool, run: FastAbsorbCommand = runAudioCommand,
   let
     payload = if enabled: """{"enabled":true}""" else: """{"enabled":false}"""
     body = run("curl",
-      @["-fsS", "--max-time", CurlMaxTime, "-X", "POST",
-        "-H", "Content-Type: application/json", "-H", "Accept: application/json",
+      @["-fsS", "--connect-timeout", CurlConnectTimeout, "--max-time", CurlMaxTime,
+        "-X", "POST", "-H", "Content-Type: application/json", "-H", "Accept: application/json",
         "--data-raw", payload, url],
       HttpTimeoutMs)
   result = parseFastAbsorbResponse(body)
@@ -109,11 +114,23 @@ proc press*(state: var FastAbsorbControl, now: int64) =
   state.deadline = now + PendingMs
 
 proc observe*(state: var FastAbsorbControl, snapshot: FastAbsorbSnapshot, now: int64) =
-  ## Reconcile pending feedback once the target state is confirmed, an error occurs, or timeout expires.
+  ## Reconcile observations and debounce transient poll failures while holding last known good state.
+  state.lastAttemptAt = now
+  if snapshot.state != unknown:
+    state.observed = snapshot
+    state.observedAt = now
+    state.consecutiveFailures = 0
+    if snapshot.enabled == state.targetEnabled or now >= state.deadline:
+      state.deadline = 0
+    return
+  inc state.consecutiveFailures
+  let hasFreshGood = state.observed.state != unknown and state.observedAt > 0 and
+    now - state.observedAt <= FreshMs
+  if state.deadline == 0 and hasFreshGood and state.consecutiveFailures < MaxTransientFailures:
+    return
   state.observed = snapshot
   state.observedAt = now
-  if snapshot.state == unknown or snapshot.enabled == state.targetEnabled or now >= state.deadline:
-    state.deadline = 0
+  state.deadline = 0
 
 proc requestFastAbsorb*() {.gcsafe.} =
   ## Queue a Switchyard fast-absorb toggle without performing network I/O on the input thread.
@@ -164,9 +181,11 @@ proc pollFastAbsorb*(visible: bool, run: FastAbsorbCommand = runAudioCommand,
       else:
         let
           pending = control.deadline != 0
-          interval = if pending: TransitionMs else: PollMs
+          interval = if pending: TransitionMs
+            elif control.consecutiveFailures > 0: RetryPollMs
+            else: PollMs
         if not visible and not pending: return
-        if control.observedAt != 0 and now - control.observedAt < interval: return
+        if control.lastAttemptAt != 0 and now - control.lastAttemptAt < interval: return
   var snapshot = FastAbsorbSnapshot(state: unknown)
   try:
     snapshot = if hasToggle: setFastAbsorb(targetEnabled, run, url)

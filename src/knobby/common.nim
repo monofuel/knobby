@@ -1,5 +1,5 @@
 import
-  std/[atomics, locks, monotimes, os, osproc, posix, strutils, times]
+  std/[atomics, locks, monotimes, os, osproc, posix, streams, strutils, times]
 
 const
   AppName* = "Knobby"
@@ -49,9 +49,28 @@ proc spawnCommand*(command: string, args: seq[string],
     result = startProcess(command, args = args, options = options)
 
 proc runShellCommand*(command: string): tuple[output: string, exitCode: int] =
-  ## Run a shell command line, holding the spawn lock (see runCommand).
+  ## Run a shell command without holding spawnLock across child execution or I/O waits.
+  var process: Process
   withLock spawnLock:
-    result = execCmdEx(command)
+    process = startProcess(command, options = {poEvalCommand, poStdErrToStdOut})
+    try:
+      for handle in [process.inputHandle.cint, process.outputHandle.cint]:
+        let flags = fcntl(handle, F_GETFD, 0)
+        if flags < 0 or fcntl(handle, F_SETFD, flags or FD_CLOEXEC) < 0:
+          raiseOSError(osLastError())
+    except CatchableError:
+      if process.running(): process.kill()
+      discard process.waitForExit()
+      process.close()
+      raise
+  defer:
+    if process.running(): process.kill()
+    discard process.waitForExit()
+    process.close()
+  process.inputStream.close()
+  let output = process.outputStream.readAll()
+  let exitCode = process.waitForExit()
+  result = (output: output, exitCode: exitCode)
 
 const
   AudioCommandTimeoutMs = 1000

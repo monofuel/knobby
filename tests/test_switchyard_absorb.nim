@@ -189,9 +189,52 @@ suite "Switchyard fast-absorb control":
     # Stale observations become unavailable and refuse presses.
     ctrl.observe(FastAbsorbSnapshot(state: active, enabled: true, active: true, fastState: "ready"), 400)
     check ctrl.face(400) == "ready"
-    check ctrl.face(20_000) == "unavailable"
-    ctrl.press(20_000)
+    check ctrl.face(400 + FreshMs + 1) == "unavailable"
+    ctrl.press(400 + FreshMs + 1)
     check not ctrl.queued
+
+  test "transient poll failures hold last good state until sustained failures, then recover":
+    var ctrl: FastAbsorbControl
+    let good = FastAbsorbSnapshot(state: active, enabled: true, active: true, fastState: "ready")
+    let transientErr = FastAbsorbSnapshot(state: unknown, error: "curl timeout")
+
+    ctrl.observe(good, 1000)
+    check ctrl.face(1000) == "ready"
+    check ctrl.consecutiveFailures == 0
+
+    # Transient single and double failures hold ON without flickering to ERR.
+    ctrl.observe(transientErr, 6000)
+    check ctrl.consecutiveFailures == 1
+    check ctrl.face(6000) == "ready"
+    check ctrl.observedAt == 1000
+    check ctrl.lastAttemptAt == 6000
+
+    ctrl.observe(transientErr, 8000)
+    check ctrl.consecutiveFailures == 2
+    check ctrl.face(8000) == "ready"
+
+    # A single recovery resets consecutive failure count so a later blip does not trip ERR.
+    ctrl.observe(good, 10_000)
+    check ctrl.consecutiveFailures == 0
+    check ctrl.face(10_000) == "ready"
+
+    ctrl.observe(transientErr, 15_000)
+    check ctrl.consecutiveFailures == 1
+    check ctrl.face(15_000) == "ready"
+
+    # Reaching MaxTransientFailures (3) transitions to ERR cleanly.
+    ctrl.observe(transientErr, 17_000)
+    check ctrl.consecutiveFailures == 2
+    check ctrl.face(17_000) == "ready"
+    ctrl.observe(transientErr, 19_000)
+    check ctrl.consecutiveFailures == 3
+    check ctrl.face(19_000) == "unavailable"
+    check ctrl.observed.error == "curl timeout"
+
+    # Sustained outage recovers immediately on the first healthy poll.
+    ctrl.observe(good, 21_000)
+    check ctrl.consecutiveFailures == 0
+    check ctrl.face(21_000) == "ready"
 
   test "real curl GET and idempotent POST work against a local mock HTTP server":
     let server = newSocket()
@@ -257,10 +300,15 @@ suite "Switchyard fast-absorb control":
     pollFastAbsorb(false, url = url)
     check fastAbsorbStatus()["state"].getStr() == "off"
 
-    # Server HTTP 500 maps cleanly to unavailable and blocks presses.
+    # Single transient HTTP 500 holds last good state; 3 consecutive failures show unavailable and block presses.
     withLock mockLock:
       mockState.statusCode = 500
-    pollFastAbsorb(true, url = url, now = monotonicMs() + 40_000)
+    let baseNow = monotonicMs() + 40_000
+    pollFastAbsorb(true, url = url, now = baseNow)
+    check fastAbsorbStatus()["state"].getStr() == "off"
+    pollFastAbsorb(true, url = url, now = baseNow + 3_000)
+    check fastAbsorbStatus()["state"].getStr() == "off"
+    pollFastAbsorb(true, url = url, now = baseNow + 6_000)
     let stErr = fastAbsorbStatus()
     check stErr["state"].getStr() == "unavailable"
     check stErr["error"].getStr().len > 0
@@ -269,9 +317,17 @@ suite "Switchyard fast-absorb control":
     requestFastAbsorb()
     pollFastAbsorb(false, url = url)
 
+    # First healthy GET after outage recovers immediately.
     withLock mockLock:
-      # Expect: 1 initial GET, 3 explicit POSTs (false, true, false), 1 error GET, and 0 POSTs after error.
-      check mockState.requests.len == 5
+      mockState.statusCode = 200
+      mockState.enabled = true
+      mockState.fastState = "ready"
+    pollFastAbsorb(true, url = url, now = baseNow + 9_000)
+    check fastAbsorbStatus()["state"].getStr() == "ready"
+
+    withLock mockLock:
+      # Expect: 1 initial GET, 3 explicit POSTs (false, true, false), 3 error GETs, 0 POSTs while ERR, 1 recovery GET.
+      check mockState.requests.len == 8
       check mockState.requests[0].httpMethod == "GET"
       check mockState.requests[1].httpMethod == "POST"
       check mockState.requests[1].contentType == "application/json"
@@ -281,3 +337,6 @@ suite "Switchyard fast-absorb control":
       check mockState.requests[3].httpMethod == "POST"
       check mockState.requests[3].body == """{"enabled":false}"""
       check mockState.requests[4].httpMethod == "GET"
+      check mockState.requests[5].httpMethod == "GET"
+      check mockState.requests[6].httpMethod == "GET"
+      check mockState.requests[7].httpMethod == "GET"
