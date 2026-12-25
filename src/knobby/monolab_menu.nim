@@ -7,6 +7,7 @@ const
   MonolabRootKey* = 9
   MonolabStaticArtwork* = ["monolab/menu"]
   CieldalaesButton = (key: 11, title: "Cieldalaes", kind: "hippoCieldalaes", prefix: "monolab/cieldalaes")
+  FastAbsorbButton* = (key: 12, title: "Fast Absorb", kind: "switchyardFastAbsorb", prefix: "monolab/fast-absorb")
   MonolabControls* = [
     CieldalaesButton,
     (key: 2, title: "Racha HS", kind: "comfyRachaHighSteel", prefix: "monolab/racha-hs"),
@@ -15,6 +16,7 @@ const
     (key: 8, title: "Monofuel Azem", kind: "comfyMonofuelAzem", prefix: "monolab/monofuel-azem"),
   ]
   MonolabStateSuffixes* = ["", "running", "ready", "unavailable"]
+  FastAbsorbStates* = ["running", "ready", "paused", "unavailable"]
 
 proc monolabArtworkNames*(): seq[string] =
   ## List every artwork asset name needed by the Monolab submenu.
@@ -24,22 +26,25 @@ proc monolabArtworkNames*(): seq[string] =
     result.add(control.prefix)
     for state in ["running", "ready", "unavailable"]:
       result.add(control.prefix & "-" & state)
+  result.add(FastAbsorbButton.prefix)
+  for state in FastAbsorbStates:
+    result.add(FastAbsorbButton.prefix & "-" & state)
 
 proc staticFace(key: int, title: string, action: JsonNode, image: string): JsonNode =
   %*{"key": key, "title": title, "action": action,
     "visual": {"image": image, "showTitle": false}}
 
-proc statefulFace(key: int, title, kind, prefix: string, artwork: Table[string, string]): JsonNode =
+proc statefulFace(key: int, title, kind, prefix: string, artwork: Table[string, string],
+    states: openArray[string] = ["running", "ready", "unavailable"]): JsonNode =
+  var stateNodes = newJObject()
+  for state in states:
+    stateNodes[state] = %artwork[prefix & "-" & state]
   %*{"key": key, "title": title, "customLogic": true,
     "action": {"kind": kind},
     "visual": {
       "image": artwork[prefix],
       "showTitle": false,
-      "states": {
-        "running": artwork[prefix & "-running"],
-        "ready": artwork[prefix & "-ready"],
-        "unavailable": artwork[prefix & "-unavailable"]
-      }
+      "states": stateNodes
     }}
 
 proc findExistingHippoTurbo(rootMenu: JsonNode): JsonNode =
@@ -75,6 +80,15 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
     if not installed:
       if occupied: raise newException(ValueError, "Monolab key 11 is occupied.")
       existing["deck"].add(statefulFace(ciel.key, ciel.title, ciel.kind, ciel.prefix, artwork))
+    let absorb = FastAbsorbButton
+    var absorbInstalled, absorbOccupied: bool
+    for button in existing["deck"]:
+      if button{"action"}{"kind"}.getStr() == absorb.kind: absorbInstalled = true
+      if button["key"].getInt() == absorb.key: absorbOccupied = true
+    if not absorbInstalled:
+      if absorbOccupied: raise newException(ValueError, "Monolab key 12 is occupied.")
+      existing["deck"].add(statefulFace(absorb.key, absorb.title, absorb.kind, absorb.prefix,
+        artwork, FastAbsorbStates))
     if refreshArtwork:
       let rootVisual = root["deck"][slot]{"visual"}
       if not rootVisual.isNil and rootVisual.kind == JObject:
@@ -91,6 +105,14 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
               visual["states"]["running"] = %artwork[control.prefix & "-running"]
               visual["states"]["ready"] = %artwork[control.prefix & "-ready"]
               visual["states"]["unavailable"] = %artwork[control.prefix & "-unavailable"]
+        if kind == absorb.kind:
+          let visual = button{"visual"}
+          if not visual.isNil and visual.kind == JObject:
+            if visual{"states"}.isNil or visual["states"].kind != JObject:
+              visual["states"] = newJObject()
+            visual["image"] = %artwork[absorb.prefix]
+            for state in FastAbsorbStates:
+              visual["states"][state] = %artwork[absorb.prefix & "-" & state]
   else:
     let home = parseJson($buttonAt(result, "deck-navigation", "deck", 1))
     let toggle = parseJson($buttonAt(result, "obs", "deck", 5))
@@ -100,6 +122,8 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
     var deck = @[home, toggle]
     for control in MonolabControls:
       deck.add(statefulFace(control.key, control.title, control.kind, control.prefix, artwork))
+    deck.add(statefulFace(FastAbsorbButton.key, FastAbsorbButton.title, FastAbsorbButton.kind,
+      FastAbsorbButton.prefix, artwork, FastAbsorbStates))
     let existingTurbo = findExistingHippoTurbo(root)
     if not existingTurbo.isNil:
       existingTurbo["key"] = %6

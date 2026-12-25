@@ -36,7 +36,8 @@ const
   ActionLabels*: array[ConfigActionKind, string] = ["None", "Command", "Grok",
     "Claude", "FFXIV", "Microphones", "Discord mute", "Open menu", "Back", "Home", "OBS",
     "Discord deafen", "Open Discord", "Mixer overlay", "Answer voice", "Answer video",
-    "Menu drawer", "Hippo Turbo", "Cieldalaes", "ComfyUI Racha (HS)", "ComfyUI Racha (Azem)",
+    "Menu drawer", "Hippo Turbo", "Cieldalaes", "Switchyard Fast Absorb",
+    "ComfyUI Racha (HS)", "ComfyUI Racha (Azem)",
     "ComfyUI Monofuel (HS)", "ComfyUI Monofuel (Azem)", "Racha Desktop", "Racha Garden", "SteamVR",
     "FFXIV MCP", "Hotkey"]
   TargetLabels*: array[ButtonTarget, string] = ["Mixer", "Deck", "Both"]
@@ -149,6 +150,7 @@ proc controlStates*(kind: string): seq[string] =
   of "discordDeafen": @["deafened", "unavailable"]
   of "openDiscord": @["running", "ready"]
   of "discordAcceptVoice", "discordAcceptVideo": @["ready", "unavailable"]
+  of "switchyardFastAbsorb": @["running", "ready", "paused", "unavailable"]
   of "hippoCieldalaes", "hippoTurbo", "comfyRachaHighSteel", "comfyRachaAzem",
       "comfyMonofuelHighSteel", "comfyMonofuelAzem", "rachaDesktop", "rachaGarden", "steamVr", "ffxivMcp":
     @["running", "ready", "unavailable"]

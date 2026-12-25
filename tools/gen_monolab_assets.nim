@@ -207,12 +207,56 @@ proc main() =
     ".OWWWGGGGGGGGWWWO.",
     "OGGGGGGWWWWGGGGLGO",
     ".OOOOOOOOOOOOOOOO."]
+  const ThemeStandby = ButtonTheme(
+    border: rgb(0xc25e14),
+    hi: rgb(0xf58a38),
+    lo: rgb(0x7c3405),
+    divider: rgb(0x5c2400),
+    text: rgb(0xffc082),
+    shadow: rgb(0x4d1e00),
+    dimTop: false
+  )
+  const AbsorbStates = [
+    ComfyStateStyle(suffix: "", theme: ThemeSlate, tag: "OFF",
+      led: rgb(0x555860), ledHi: rgb(0x747880), dimSprite: true, slash: false),
+    ComfyStateStyle(suffix: "-running", theme: ThemeAmber, tag: "WAIT",
+      led: rgb(0xf59e0b), ledHi: rgb(0xffdf70), dimSprite: false, slash: false),
+    ComfyStateStyle(suffix: "-ready", theme: ThemeGreen, tag: "ON",
+      led: rgb(0x4ade80), ledHi: rgb(0xb6f8b0), dimSprite: false, slash: false),
+    ComfyStateStyle(suffix: "-paused", theme: ThemeStandby, tag: "STBY",
+      led: rgb(0xfb923c), ledHi: rgb(0xffd2a6), dimSprite: false, slash: false),
+    ComfyStateStyle(suffix: "-unavailable", theme: ThemeRed, tag: "ERR",
+      led: rgb(0xef4444), ledHi: rgb(0xff9a8a), dimSprite: false, slash: true)
+  ]
+  const FastAbsorbSprite = [
+    "........OOOOOO....",
+    ".......OLLLLLO....",
+    "......OLAAAALO....",
+    ".OO..OLAAALO......",
+    "OWWO.OLAAALOOOO...",
+    ".OWWOOLAAAAAAALO..",
+    "..OWWO.OOAAAALO...",
+    ".OWWO...OLAAALO...",
+    "OWWO...OLAAALO....",
+    ".OO...OLAAALO.....",
+    ".....OLAAALO......",
+    ".....OALLO........",
+    "......OOO........."
+  ]
   for st in states:
     var c = newButtonCanvas(st.theme)
     c.drawSprite(Laptop, hostPalette(st), scale = 3, centerY = 24, centerX = 36)
     if st.slash: c.drawSlash(16, 38, 55, 9, rgb(0xffffff), thickness = 3)
     c.drawLabel(st.theme, "CIELDALAES", st.tag)
     c.saveButtonPng(dir / ("cieldalaes" & st.suffix & ".png"))
+  for st in AbsorbStates:
+    var c = newButtonCanvas(st.theme)
+    c.drawSprite(FastAbsorbSprite, hostPalette(st), scale = 3, centerY = 24, centerX = 36)
+    if st.slash:
+      c.drawSlash(15, 39, 56, 8, OutlineCol, thickness = 4)
+      c.drawSlash(16, 38, 55, 9, rgb(0xffffff), thickness = 2)
+    c.drawLabel(st.theme, "FAST ABS", st.tag)
+    c.saveButtonPng(dir / ("fast-absorb" & st.suffix & ".png"))
   for t in targets:
     for st in states:
       renderComfyToggle(dir / (t.file & st.suffix & ".png"), t.isRacha, t.isAzem, t.top, st)

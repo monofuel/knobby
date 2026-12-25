@@ -53,6 +53,7 @@ suite "monolab menu installation":
     check buttonAt(installed, MonolabMenuId, "deck", 6)["action"]["kind"].getStr() == "hippoTurbo"
     check buttonAt(installed, MonolabMenuId, "deck", 7)["action"]["kind"].getStr() == "comfyMonofuelHighSteel"
     check buttonAt(installed, MonolabMenuId, "deck", 8)["action"]["kind"].getStr() == "comfyMonofuelAzem"
+    check buttonAt(installed, MonolabMenuId, "deck", 12)["action"]["kind"].getStr() == "switchyardFastAbsorb"
     check buttonAt(installed, MonolabMenuId, "deck", 15)["action"]["kind"].getStr() == "none"
     # Idempotent re-run preserves existing config.
     check installMonolabMenu(installed, sampleArtwork()) == installed
@@ -60,10 +61,12 @@ suite "monolab menu installation":
     var legacy = parseJson($installed)
     for menu in legacy["menus"]:
       if menu["id"].getStr() == MonolabMenuId:
-        for i, entry in menu["deck"].elems:
-          if entry["key"].getInt() == 11:
+        var i = 0
+        while i < menu["deck"].len:
+          if menu["deck"][i]["key"].getInt() in [11, 12]:
             menu["deck"].elems.delete(i)
-            break
+          else:
+            inc i
         menu["deck"].add(%*{"key": 15, "title": "Back", "action": {"kind": "back"}})
     var updatedArt = sampleArtwork()
     updatedArt["monolab/menu"] = "assets/new-monolab-menu.png"
@@ -73,5 +76,10 @@ suite "monolab menu installation":
     check ciel["action"]["kind"].getStr() == "hippoCieldalaes"
     check ciel["visual"]["states"].len == 3
     check ciel["customLogic"].getBool()
+    let absorb = buttonAt(refreshed, MonolabMenuId, "deck", 12)
+    check absorb["action"]["kind"].getStr() == "switchyardFastAbsorb"
+    check absorb["visual"]["states"].len == 4
+    check absorb["visual"]["states"].hasKey("paused")
+    check absorb["customLogic"].getBool()
     check buttonAt(refreshed, "root", "deck", MonolabRootKey)["visual"]["image"].getStr() ==
       "assets/new-monolab-menu.png"

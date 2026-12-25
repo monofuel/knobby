@@ -2,7 +2,7 @@ import
   std/[atomics, json, locks, os, strutils],
   ./[actions, audio_status, bindings, button_config, button_media, button_runtime,
     cieldalaes, common, controls_state, discord_calls, discord_worker, fader_cache, ipc, midi_events, obs_state, obs_worker,
-    razer_lighting, runtime, status, stream_deck, uinput_keys]
+    razer_lighting, runtime, status, stream_deck, switchyard_absorb, uinput_keys]
 
 from ./stream_deck_player import runConfiguredSession
 
@@ -28,7 +28,7 @@ const
 var
   actionLock: Lock
   pending: PendingActions
-  actionThread, faderThread, deckThread, audioThread, cielThread, turboThread, comfyThread, stateThread: Thread[void]
+  actionThread, faderThread, deckThread, audioThread, cielThread, fastAbsorbThread, turboThread, comfyThread, stateThread: Thread[void]
   persistenceThread: Thread[FaderPositions]
   persistenceStopping: Atomic[bool]
   viewerListening: Atomic[bool]
@@ -442,6 +442,12 @@ proc runCieldalaes() {.thread.} =
     pollCieldalaes(viewerListening.load() or deckShows({HippoCieldalaesAction}))
     sleep(CachePollMs)
 
+proc runFastAbsorb() {.thread.} =
+  ## Keep Switchyard fast-absorb HTTP probes and toggles off the Deck input loop.
+  while not shouldStop():
+    pollFastAbsorb(viewerListening.load() or deckShows({SwitchyardFastAbsorbAction}))
+    sleep(CachePollMs)
+
 proc startDeviceWorkers*() =
   ## Start independently owned device, action, observation, and IPC workers.
   let paths = newButtonPaths()
@@ -484,6 +490,7 @@ proc startDeviceWorkers*() =
   createThread(deckThread, runDeck)
   createThread(audioThread, runAudio)
   createThread(cielThread, runCieldalaes)
+  createThread(fastAbsorbThread, runFastAbsorb)
   createThread(turboThread, runHippoTurbo)
   createThread(comfyThread, runComfy)
   createThread(stateThread, runStateServer)
@@ -498,6 +505,7 @@ proc stopDeviceWorkers*() =
   joinThread(deckThread)
   joinThread(audioThread)
   joinThread(cielThread)
+  joinThread(fastAbsorbThread)
   joinThread(turboThread)
   joinThread(comfyThread)
   joinThread(stateThread)

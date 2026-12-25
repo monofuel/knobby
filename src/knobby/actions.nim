@@ -1,7 +1,8 @@
 import
   std/[atomics, json, locks, os, osproc, streams, strformat, strutils, tables],
   ./[audio_outputs, bindings, cieldalaes, common, controls_state, discord_calls, discord_worker,
-    midi_events, obs_worker, overlay_activation, overlay_state, runtime, uinput_keys]
+    midi_events, obs_worker, overlay_activation, overlay_state, runtime, switchyard_absorb,
+    uinput_keys]
 
 export bindings.isSteamGame
 
@@ -486,6 +487,7 @@ proc executeButtonAction*(action: JsonNode) =
   of "discordAcceptVoice": queueDiscordCall(false)
   of "discordAcceptVideo": queueDiscordCall(true)
   of "hippoCieldalaes": requestCieldalaes()
+  of "switchyardFastAbsorb": requestFastAbsorb()
   of "hippoTurbo": toggleHippoTurbo()
   of "comfyRachaHighSteel":
     toggleHighSteelComfy("comfyRachaHighSteel", RachaComfyContainer,

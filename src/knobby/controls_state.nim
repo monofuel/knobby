@@ -1,6 +1,6 @@
 import
   std/[json, locks, monotimes, times],
-  ./[audio_status, cieldalaes, discord_calls, obs_state]
+  ./[audio_status, cieldalaes, discord_calls, obs_state, switchyard_absorb]
 
 type
   PendingTransition* = enum
@@ -89,6 +89,7 @@ type
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
     "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo", "hippoCieldalaes",
+    "switchyardFastAbsorb",
     "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem",
     "rachaDesktop", "rachaGarden", "steamVr", "ffxivMcp"]
   ControlStaleMs* = 4000
@@ -107,6 +108,7 @@ const
   MutedVisual = "muted"
   MixedVisual = "mixed"
   UnavailableVisual = "unavailable"
+  PausedVisual = "paused"
   RunningVisual = "running"
   ReadyVisual = "ready"
   BaseVisual = ""
@@ -730,6 +732,7 @@ proc readControlStatus*(): JsonNode {.gcsafe.} =
     rachaGarden, steamVr, ffxivMcp)
   result["calls"] = readDiscordCallStatus()
   result["hippoCieldalaes"] = cieldalaesStatus()
+  result["switchyardFastAbsorb"] = fastAbsorbStatus()
 
 proc readIndicators*(): JsonNode {.gcsafe.} =
   ## Return the OBS and control status that selects Deck state artwork.
@@ -776,6 +779,13 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     elif calls{"state"}.getStr() == "ringing" and
         calls.flag(if action == "discordAcceptVideo": "videoAvailable" else: "voiceAvailable"):
       result = ReadyVisual
+  of "switchyardFastAbsorb":
+    case controls{"switchyardFastAbsorb"}{"state"}.getStr()
+    of ReadyState: result = ReadyVisual
+    of "paused": result = PausedVisual
+    of "running": result = RunningVisual
+    of "off": result = BaseVisual
+    else: result = UnavailableVisual
   of "hippoCieldalaes", "hippoTurbo", "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem":
     case controls{action}{"state"}.getStr()
     of ReadyState: result = ReadyVisual
@@ -853,6 +863,24 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
       of "lowMemory": result = "Cieldalaes blocked: less than 32 GiB RAM available."
       else: result = "Cieldalaes unavailable."
     else: result = "Cieldalaes unavailable (" & ciel{"observation"}.getStr("unknown") & ")."
+  of "switchyardFastAbsorb":
+    let absorb = controls{action}
+    case absorb{"state"}.getStr()
+    of "ready":
+      result = "Switchyard fast-absorb ON (active; " &
+        $absorb{"inFlight"}.getInt(0) & "/" & $absorb{"maxInFlight"}.getInt(0) &
+        " in-flight, " & $absorb{"pinnedSessions"}.getInt(0) & " pinned). Press to disable."
+    of "paused":
+      result = "Switchyard fast-absorb ON (waiting: high-steel " &
+        absorb{"fastState"}.getStr("unavailable") & "). Press to disable."
+    of "running": result = "Switchyard fast-absorb updating."
+    of "off":
+      result = "Switchyard fast-absorb OFF (high-steel " &
+        absorb{"fastState"}.getStr("unknown") & "). Press to enable."
+    else:
+      let err = absorb{"error"}.getStr()
+      result = if err.len > 0: "Switchyard fast-absorb unavailable: " & err
+        else: "Switchyard fast-absorb unavailable."
   of "hippoTurbo":
     let turbo = controls{"hippoTurbo"}
     case turbo{"state"}.getStr()

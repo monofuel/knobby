@@ -588,6 +588,7 @@ proc buttonDescription(button: ConfiguredButton, buttons: ButtonSet): string =
     description
   of DiscordDeafenAction, OpenDiscordAction, MixerOverlayAction,
       DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction, HippoCieldalaesAction,
+      SwitchyardFastAbsorbAction,
       ComfyRachaHighSteelAction, ComfyRachaAzemAction,
       ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction,
       RachaDesktopAction, RachaGardenAction, SteamVrAction, FfxivMcpAction:
