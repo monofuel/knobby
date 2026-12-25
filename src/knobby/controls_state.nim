@@ -1,6 +1,6 @@
 import
   std/[json, locks, monotimes, times],
-  ./[audio_status, cieldalaes, discord_calls, obs_state, switchyard_absorb]
+  ./[after_dark, audio_status, cieldalaes, discord_calls, obs_state, switchyard_absorb]
 
 type
   PendingTransition* = enum
@@ -89,7 +89,7 @@ type
 const
   ControlActionKinds* = ["microphones", "discord", "discordDeafen", "openDiscord",
     "discordAcceptVoice", "discordAcceptVideo", "hippoTurbo", "hippoCieldalaes",
-    "switchyardFastAbsorb",
+    "switchyardFastAbsorb", "afterDark",
     "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem",
     "rachaDesktop", "rachaGarden", "steamVr", "ffxivMcp"]
   ControlStaleMs* = 4000
@@ -733,6 +733,7 @@ proc readControlStatus*(): JsonNode {.gcsafe.} =
   result["calls"] = readDiscordCallStatus()
   result["hippoCieldalaes"] = cieldalaesStatus()
   result["switchyardFastAbsorb"] = fastAbsorbStatus()
+  result["afterDark"] = afterDarkStatus()
 
 proc readIndicators*(): JsonNode {.gcsafe.} =
   ## Return the OBS and control status that selects Deck state artwork.
@@ -786,7 +787,7 @@ proc controlVisualState*(action: string, controls: JsonNode): string =
     of "running": result = RunningVisual
     of "off": result = BaseVisual
     else: result = UnavailableVisual
-  of "hippoCieldalaes", "hippoTurbo", "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem":
+  of "hippoCieldalaes", "hippoTurbo", "afterDark", "comfyRachaHighSteel", "comfyRachaAzem", "comfyMonofuelHighSteel", "comfyMonofuelAzem":
     case controls{action}{"state"}.getStr()
     of ReadyState: result = ReadyVisual
     of "running": result = RunningVisual
@@ -881,6 +882,16 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
       let err = absorb{"error"}.getStr()
       result = if err.len > 0: "Switchyard fast-absorb unavailable: " & err
         else: "Switchyard fast-absorb unavailable."
+  of "afterDark":
+    let ad = controls{action}
+    case ad{"state"}.getStr()
+    of "ready": result = "Azem After Dark (:1237) ON. Press to stop."
+    of "running": result = "Azem After Dark (:1237) starting, loading, or stopping."
+    of "off": result = "Azem After Dark (:1237) OFF. Press to start."
+    else:
+      let err = ad{"error"}.getStr()
+      result = if err.len > 0: "Azem After Dark (:1237) unavailable: " & err
+        else: "Azem After Dark (:1237) unavailable."
   of "hippoTurbo":
     let turbo = controls{"hippoTurbo"}
     case turbo{"state"}.getStr()

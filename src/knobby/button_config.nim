@@ -15,6 +15,7 @@ type
     DiscordAcceptVoiceAction = "discordAcceptVoice", DiscordAcceptVideoAction = "discordAcceptVideo",
     DeckMenuAction = "deckMenu", HippoTurboAction = "hippoTurbo", HippoCieldalaesAction = "hippoCieldalaes",
     SwitchyardFastAbsorbAction = "switchyardFastAbsorb",
+    AfterDarkAction = "afterDark",
     ComfyRachaHighSteelAction = "comfyRachaHighSteel",
     ComfyRachaAzemAction = "comfyRachaAzem",
     ComfyMonofuelHighSteelAction = "comfyMonofuelHighSteel",
@@ -80,7 +81,7 @@ const
   NamedActionKinds* = {GrokAction, ClaudeAction, FfxivAction, MicrophonesAction, DiscordAction,
     DiscordDeafenAction, OpenDiscordAction, MixerOverlayAction,
     DiscordAcceptVoiceAction, DiscordAcceptVideoAction, HippoTurboAction, HippoCieldalaesAction,
-    SwitchyardFastAbsorbAction,
+    SwitchyardFastAbsorbAction, AfterDarkAction,
     ComfyRachaHighSteelAction, ComfyRachaAzemAction,
     ComfyMonofuelHighSteelAction, ComfyMonofuelAzemAction,
     RachaDesktopAction, RachaGardenAction, SteamVrAction, FfxivMcpAction}
@@ -562,6 +563,7 @@ proc namedActionDescription*(kind: ConfigActionKind): string =
   of HippoTurboAction: "Toggle High Steel HippoLeap Turbo inference on or off."
   of HippoCieldalaesAction: "Toggle Cieldalaes inference for Switchyard."
   of SwitchyardFastAbsorbAction: "Toggle Switchyard local-think/local-max fast-think absorb on High Steel."
+  of AfterDarkAction: "Toggle Azem After Dark HippoLeap (:1237) on or off."
   of ComfyRachaHighSteelAction: "Toggle Racha automation ComfyUI (:8188) on High Steel."
   of ComfyRachaAzemAction: "Toggle Racha automation ComfyUI (:8188) on Azem."
   of ComfyMonofuelHighSteelAction: "Toggle personal Monofuel ComfyUI (:8189) on High Steel."

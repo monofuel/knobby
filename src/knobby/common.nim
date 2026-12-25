@@ -91,8 +91,9 @@ proc spawnAudioCommand(command: string, args: seq[string]): Process =
       result.close()
       raise
 
-proc runAudioCommand*(command: string, args: seq[string], timeoutMs = AudioCommandTimeoutMs): string =
-  ## Capture bounded stdout/stderr without holding other workers behind process I/O.
+proc runCommandTimed*(command: string, args: seq[string],
+    timeoutMs = AudioCommandTimeoutMs): tuple[output, stderr: string, exitCode: int] =
+  ## Capture bounded stdout, stderr, and exit code without holding spawnLock across I/O.
   let
     process = spawnAudioCommand(command, args)
     started = getMonoTime()
@@ -130,11 +131,15 @@ proc runAudioCommand*(command: string, args: seq[string], timeoutMs = AudioComma
     if (getMonoTime() - started).inMilliseconds >= timeoutMs:
       raise newException(OSError, command & " " & args.join(" ") & ": timed out.")
     sleep(AudioCommandPollMs)
-  let exitCode = waitForExit(process)
-  if exitCode != 0:
+  result = (output: move(captured[0]), stderr: move(captured[1]), exitCode: waitForExit(process))
+
+proc runAudioCommand*(command: string, args: seq[string], timeoutMs = AudioCommandTimeoutMs): string =
+  ## Capture bounded stdout/stderr without holding other workers behind process I/O.
+  let res = runCommandTimed(command, args, timeoutMs)
+  if res.exitCode != 0:
     raise newException(OSError, command & " " & args.join(" ") &
-      ": exit " & $exitCode & ": " & captured[0].strip() & "\n" & captured[1].strip())
-  result = move(captured[0])
+      ": exit " & $res.exitCode & ": " & res.output.strip() & "\n" & res.stderr.strip())
+  result = res.output
 
 
 const

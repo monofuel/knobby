@@ -8,8 +8,10 @@ const
   MonolabStaticArtwork* = ["monolab/menu"]
   CieldalaesButton = (key: 11, title: "Cieldalaes", kind: "hippoCieldalaes", prefix: "monolab/cieldalaes")
   FastAbsorbButton* = (key: 12, title: "Fast Absorb", kind: "switchyardFastAbsorb", prefix: "monolab/fast-absorb")
+  AfterDarkButton* = (key: 13, title: "After Dark", kind: "afterDark", prefix: "monolab/after-dark")
   MonolabControls* = [
     CieldalaesButton,
+    AfterDarkButton,
     (key: 2, title: "Racha HS", kind: "comfyRachaHighSteel", prefix: "monolab/racha-hs"),
     (key: 3, title: "Racha Azem", kind: "comfyRachaAzem", prefix: "monolab/racha-azem"),
     (key: 7, title: "Monofuel HS", kind: "comfyMonofuelHighSteel", prefix: "monolab/monofuel-hs"),
@@ -89,6 +91,15 @@ proc installMonolabMenu*(source: JsonNode, artwork: Table[string, string],
       if absorbOccupied: raise newException(ValueError, "Monolab key 12 is occupied.")
       existing["deck"].add(statefulFace(absorb.key, absorb.title, absorb.kind, absorb.prefix,
         artwork, FastAbsorbStates))
+    let afterDark = AfterDarkButton
+    var afterDarkInstalled, afterDarkOccupied: bool
+    for button in existing["deck"]:
+      if button{"action"}{"kind"}.getStr() == afterDark.kind: afterDarkInstalled = true
+      if button["key"].getInt() == afterDark.key: afterDarkOccupied = true
+    if not afterDarkInstalled:
+      if afterDarkOccupied: raise newException(ValueError, "Monolab key 13 is occupied.")
+      existing["deck"].add(statefulFace(afterDark.key, afterDark.title, afterDark.kind,
+        afterDark.prefix, artwork))
     if refreshArtwork:
       let rootVisual = root["deck"][slot]{"visual"}
       if not rootVisual.isNil and rootVisual.kind == JObject:

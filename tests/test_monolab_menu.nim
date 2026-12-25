@@ -54,6 +54,7 @@ suite "monolab menu installation":
     check buttonAt(installed, MonolabMenuId, "deck", 7)["action"]["kind"].getStr() == "comfyMonofuelHighSteel"
     check buttonAt(installed, MonolabMenuId, "deck", 8)["action"]["kind"].getStr() == "comfyMonofuelAzem"
     check buttonAt(installed, MonolabMenuId, "deck", 12)["action"]["kind"].getStr() == "switchyardFastAbsorb"
+    check buttonAt(installed, MonolabMenuId, "deck", 13)["action"]["kind"].getStr() == "afterDark"
     check buttonAt(installed, MonolabMenuId, "deck", 15)["action"]["kind"].getStr() == "none"
     # Idempotent re-run preserves existing config.
     check installMonolabMenu(installed, sampleArtwork()) == installed
@@ -63,7 +64,7 @@ suite "monolab menu installation":
       if menu["id"].getStr() == MonolabMenuId:
         var i = 0
         while i < menu["deck"].len:
-          if menu["deck"][i]["key"].getInt() in [11, 12]:
+          if menu["deck"][i]["key"].getInt() in [11, 12, 13]:
             menu["deck"].elems.delete(i)
           else:
             inc i
@@ -81,5 +82,9 @@ suite "monolab menu installation":
     check absorb["visual"]["states"].len == 4
     check absorb["visual"]["states"].hasKey("paused")
     check absorb["customLogic"].getBool()
+    let ad = buttonAt(refreshed, MonolabMenuId, "deck", 13)
+    check ad["action"]["kind"].getStr() == "afterDark"
+    check ad["visual"]["states"].len == 3
+    check ad["customLogic"].getBool()
     check buttonAt(refreshed, "root", "deck", MonolabRootKey)["visual"]["image"].getStr() ==
       "assets/new-monolab-menu.png"
