@@ -214,14 +214,22 @@ proc targetDevices(target: ButtonTarget): set[ButtonDevice] =
 
 proc openMenu(current: var RuntimeState, target: ButtonTarget, menu: string) =
   ## Record one linked transition for every target device unless all are already there.
-  ## Returning exactly to the newest transition's previous menus on the same devices undoes
-  ## that transition instead, so reciprocal menu links do not grow history.
+  ## A direct Deck link can return through several Deck-only pages without growing history.
+  ## Linked and mixer transitions still require an exact reciprocal link to undo them.
   ## A full history rejects any other transition and leaves menus and history unchanged.
   let devices = targetDevices(target)
   var changes = false
   for device in devices:
     if current.menus[device] != menu:
       changes = true
+  if changes and devices == {DeckDevice}:
+    for index in countdown(current.history.high, 0):
+      let entry = current.history[index]
+      if entry.devices != devices: break
+      if entry.previous[DeckDevice] == menu:
+        current.history.setLen(index)
+        current.setMenu(DeckDevice, menu)
+        return
   var undoes = changes and current.history.len > 0 and current.history[^1].devices == devices
   if undoes:
     for device in devices:

@@ -229,10 +229,9 @@ proc commandFace(key: int, title, command, image: string): JsonNode =
   ## Construct a shell-command button face.
   staticFace(key, title, %*{"kind": "command", "command": command}, image)
 
-proc backFace(key: int): JsonNode =
-  ## Construct the standard Back navigation face on key 15.
-  %*{"key": key, "title": BackTitle, "action": {"kind": "back"},
-    "visual": {"showTitle": true}}
+proc ffxivLink(artwork: Table[string, string]): JsonNode =
+  ## Return directly to the FFXIV page from any depth without sending a chord.
+  menuLinkFace(15, "FFXIV", FfxivMenuId, artwork["ffxiv/menu"])
 
 proc upsertMenu(menus: JsonNode, menuNode: JsonNode) =
   ## Insert a menu or replace an existing FFXIV-owned menu with the same ID.
@@ -263,13 +262,13 @@ proc hasMultiStepJobHotkeys(menus: JsonNode): bool =
 proc buildJobRoleMenu(id, title: string,
     jobs: openArray[tuple[key: int, title: string, slot: int, art: string]],
     home, toggle: JsonNode, artwork: Table[string, string]): JsonNode =
-  ## Build a single-page job submenu under Home1/Menu5/Back15 navigation with 1-to-1 Bar 8 chords.
+  ## Build a single-page job submenu under Home1/Menu5/FFXIV15 navigation with 1-to-1 Bar 8 chords.
   var deck = newJArray()
   deck.add(parseJson($home))
   deck.add(parseJson($toggle))
   for job in jobs:
     deck.add(jobFace(job.key, job.title, job.slot, artwork[job.art]))
-  deck.add(backFace(15))
+  deck.add(ffxivLink(artwork))
   %*{"id": id, "title": title, "mixer": [], "deck": deck}
 
 proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
@@ -299,6 +298,7 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
       buttonAt(result, FfxivMenuId, "deck", 6)["title"].getStr() == "Pending Teleport"
     needsUpgrade = existingFfxiv.isNil or existingJobs.isNil or
       findMenu(result["menus"], FfxivHudsMenuId).isNil or
+      buttonAt(result, FfxivMenuId, "deck", 15)["action"]["kind"].getStr() == "back" or
       hasMultiStepJobHotkeys(result["menus"]) or refresh or (pending and bindingsReady)
   if not needsUpgrade:
     if keySlot < 0 or games["deck"][keySlot]{"action"} != ffxivMenuAction:
@@ -321,20 +321,19 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
   ffxivDeck.add(parseJson($toggle))
   ffxivDeck.addUtilities(MainUtilities, artwork, bindingsReady)
   ffxivDeck.add(menuLinkFace(12, "Logs", FfxivLogsMenuId, artwork["ffxiv/logs-menu"]))
-  ffxivDeck.add(backFace(15))
+  ffxivDeck.add(commandFace(15, "Dashboard", "xdg-open " & FfxivDashBaseUrl, artwork["ffxiv/dashboard"]))
   upsertMenu(result["menus"], %*{"id": FfxivMenuId, "title": "FFXIV", "mixer": [], "deck": ffxivDeck})
 
   let
-    logs = %*[home, toggle, backFace(15)]
-    huds = %*[home, toggle, backFace(15)]
-    more = %*[home, toggle, backFace(15)]
+    logs = %*[home, toggle, ffxivLink(artwork)]
+    huds = %*[home, toggle, ffxivLink(artwork)]
+    more = %*[home, toggle, ffxivLink(artwork)]
   logs.addUtilities(LogUtilities, artwork, bindingsReady)
   upsertMenu(result["menus"], %*{"id": FfxivLogsMenuId, "title": "FFXIV Logs", "mixer": [], "deck": logs})
   for index, key in [2, 3, 4, 6]:
     huds.add(hudFace(key, index + 1, artwork))
   upsertMenu(result["menus"], %*{"id": FfxivHudsMenuId, "title": "FFXIV HUDs", "mixer": [], "deck": huds})
   more.add(menuLinkFace(2, "HUDs", FfxivHudsMenuId, artwork["ffxiv/huds-menu"]))
-  more.add(commandFace(3, "Dashboard", "xdg-open " & FfxivDashBaseUrl, artwork["ffxiv/dashboard"]))
   more.add(menuLinkFace(4, "Dash Tabs", FfxivDashMenuId, artwork["ffxiv/dash-menu"]))
   more.addUtilities(MoreUtilities, artwork, bindingsReady)
   more.add(commandFace(9, "Quests", ffxivDashTabCommand("quests"), artwork["ffxiv/quests"]))
@@ -350,7 +349,7 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
   jobsDeck.add(roleMenuLinkFace(4, "Ranged & Magic", FfxivRangedMenuId, RangedMenuChord, artwork["ffxiv/jobs-ranged"]))
   jobsDeck.add(parseJson($toggle))
   jobsDeck.add(roleMenuLinkFace(6, "Craft & Gather", FfxivCrafterMenuId, CrafterMenuChord, artwork["ffxiv/jobs-crafter"]))
-  jobsDeck.add(backFace(15))
+  jobsDeck.add(ffxivLink(artwork))
   upsertMenu(result["menus"], %*{"id": FfxivJobsMenuId, "title": "FFXIV Jobs", "mixer": [], "deck": jobsDeck})
 
   # Four role job submenus firing 1 single Bar 8 slot chord per press.
@@ -369,7 +368,7 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
   dashDeck.add(parseJson($toggle))
   for tab in FfxivDashTabs:
     dashDeck.add(commandFace(tab.key, tab.title, ffxivDashTabCommand(tab.hash), artwork[tab.art]))
-  dashDeck.add(backFace(15))
+  dashDeck.add(ffxivLink(artwork))
   upsertMenu(result["menus"], %*{"id": FfxivDashMenuId, "title": "FFXIV Dash", "mixer": [], "deck": dashDeck})
 
   # Web links submenu.
@@ -378,7 +377,7 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
   linksDeck.add(parseJson($toggle))
   for link in FfxivWebLinks:
     linksDeck.add(commandFace(link.key, link.title, "xdg-open " & link.url, artwork[link.art]))
-  linksDeck.add(backFace(15))
+  linksDeck.add(ffxivLink(artwork))
   upsertMenu(result["menus"], %*{"id": FfxivLinksMenuId, "title": "FFXIV Links", "mixer": [], "deck": linksDeck})
 
   # Local directories.
@@ -389,7 +388,7 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
   toolsDeck.add(commandFace(4, "Logs Dir", "xdg-open " & homeDir & "/.xlcore/logs",
     artwork["ffxiv/logs-dir"]))
   toolsDeck.add(parseJson($toggle))
-  toolsDeck.add(backFace(15))
+  toolsDeck.add(ffxivLink(artwork))
   upsertMenu(result["menus"], %*{"id": FfxivToolsMenuId, "title": "FFXIV Tools", "mixer": [], "deck": toolsDeck})
 
   # Upgrade Games key 2 to open the FFXIV submenu.

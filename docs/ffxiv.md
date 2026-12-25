@@ -16,13 +16,14 @@ Conservative rules for Knobby's FFXIV integration (`src/knobby/ffxiv_menu.nim`, 
 
 ## Deck layout
 
-Open **Games → FFXIV**. Home, Menu and Back stay on keys 1, 5 and 15.
+Open **Games → FFXIV**. Home and Menu stay on keys 1 and 5. Key 15 opens the
+dashboard on the main page and returns directly to FFXIV from every subpage.
 
 | Page | Keys |
 | --- | --- |
-| FFXIV | 2 Start FFXIV, 3 Jobs, 4 More, 6 Teleport, 7 Return, 8 Alpaca, 9 Repair, 10 Saddlebag, 11 Camera Mode, 12 Logs, 13 Timers, 14 Emotes |
+| FFXIV | 2 Start FFXIV, 3 Jobs, 4 More, 6 Teleport, 7 Return, 8 Alpaca, 9 Repair, 10 Saddlebag, 11 Camera Mode, 12 Logs, 13 Timers, 14 Emotes, 15 Dashboard |
 | Logs | 2 Crafting, 3 Gathering, 4 Challenge, 6 Wondrous Tails, 7 Currency |
-| More | 2 HUDs, 3 Dashboard, 4 Dash Tabs, 6 Sprint, 7 Maelstrom Ticket, 8 Change Pose, 9 Quests, 13 Links, 14 Tools |
+| More | 2 HUDs, 4 Dash Tabs, 6 Sprint, 7 Maelstrom Ticket, 8 Change Pose, 9 Quests, 13 Links, 14 Tools |
 | More → HUDs | Keys 2, 3, 4 and 6 select layouts 1 through 4 |
 | Jobs | 2 Healers, 3 Tanks & Melee, 4 Ranged & Magic, 6 Craft & Gather |
 

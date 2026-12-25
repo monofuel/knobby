@@ -394,6 +394,32 @@ suite "Button runtime":
     check status()["historyDepth"].getInt() == 0
     check takeButtonActions().len == 0
 
+  test "direct Deck links from a nested job page return to FFXIV without growing history":
+    let
+      paths = newPaths()
+      config = reciprocalConfig()
+    for menu in config["menus"]:
+      if menu["id"].getStr() == "y":
+        menu["deck"].add(%*{"key": 3, "title": "Healers",
+          "action": {"kind": "menu", "menu": "healers", "target": "deck"}})
+    config["menus"].add(%*{"id": "healers", "title": "Healers", "mixer": [], "deck": [
+      {"key": 15, "title": "FFXIV", "action": {"kind": "menu", "menu": "x", "target": "deck"}}]})
+    writeFileAtomic(paths.configPath(), encodeConfigFile(config))
+    start(paths)
+    defer: finish(paths)
+    syncDeck()
+    press(DeckDevice, 4)
+    for _ in 1..MaxNavigationHistory:
+      syncDeck()
+      press(DeckDevice, 4)
+      syncDeck()
+      press(DeckDevice, 3)
+      syncDeck()
+      press(DeckDevice, 15)
+      check menus() == ("root", "x")
+      check status()["historyDepth"].getInt() == 1
+    check takeButtonActions().len == 0
+
   test "returns on other devices or after linked transitions are recorded, not undone":
     let paths = newPaths()
     writeFileAtomic(paths.configPath(), encodeConfigFile(reciprocalConfig()))

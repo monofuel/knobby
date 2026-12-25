@@ -80,6 +80,13 @@ suite "FFXIV submenu hierarchy":
 
     check buttonAt(updated, FfxivMenuId, "deck", 2)["action"] == %*{"kind": "ffxiv"}
     check buttonAt(updated, FfxivMenuId, "deck", 3)["action"]["menu"].getStr() == FfxivJobsMenuId
+    check buttonAt(updated, FfxivMenuId, "deck", 15)["action"] ==
+      %*{"kind": "command", "command": "xdg-open " & FfxivDashBaseUrl}
+    for id in FfxivAllMenuIds:
+      if id == FfxivMenuId: continue
+      let link = buttonAt(updated, id, "deck", 15)
+      check link["action"] == %*{"kind": "menu", "menu": FfxivMenuId, "target": "deck"}
+      check link["visual"]["image"].getStr() == art["ffxiv/menu"]
     check buttonAt(updated, FfxivMenuId, "deck", 4)["action"]["menu"].getStr() == FfxivMoreMenuId
     check buttonAt(updated, FfxivHudsMenuId, "deck", 2)["action"] ==
       %*{"kind": "hotkey", "keys": ["Ctrl+Alt+Shift+1"], "window": FfxivWindowClass}
