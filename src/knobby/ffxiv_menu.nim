@@ -1,4 +1,4 @@
-## Pure Stream Deck FFXIV submenu hierarchy: launch, HUD layouts, job switchers, live MCP toggle, dashboard, and tools.
+## Stream Deck FFXIV navigation and single-chord hotbar bindings.
 
 import
   std/[json, strutils, tables],
@@ -8,6 +8,9 @@ const
   FfxivGamesMenuId* = "games"
   FfxivGamesKey* = 2
   FfxivMenuId* = "ffxiv"
+  FfxivHudsMenuId* = "ffxiv-huds"
+  FfxivLogsMenuId* = "ffxiv-logs"
+  FfxivMoreMenuId* = "ffxiv-more"
   FfxivJobsMenuId* = "ffxiv-jobs"
   FfxivHealerMenuId* = "ffxiv-jobs-healer"
   FfxivMeleeMenuId* = "ffxiv-jobs-melee"
@@ -18,14 +21,36 @@ const
   FfxivToolsMenuId* = "ffxiv-tools"
 
   FfxivAllMenuIds* = [
-    FfxivMenuId, FfxivJobsMenuId,
+    FfxivMenuId, FfxivJobsMenuId, FfxivHudsMenuId, FfxivLogsMenuId, FfxivMoreMenuId,
     FfxivHealerMenuId, FfxivMeleeMenuId, FfxivRangedMenuId, FfxivCrafterMenuId,
     FfxivDashMenuId, FfxivLinksMenuId, FfxivToolsMenuId
   ]
 
   FfxivWindowClass* = "ffxiv_dx11.exe"
   FfxivDashBaseUrl* = "http://localhost:4242/"
-  FfxivMcpPrefix* = "ffxiv/mcp"
+  UtilityPrefix* = "Ctrl+Alt+Shift+"
+  MainUtilities* = [
+    (key: 6, title: "Teleport", suffix: "9", art: "ffxiv/teleport"),
+    (key: 7, title: "Return", suffix: "0", art: "ffxiv/return"),
+    (key: 8, title: "Alpaca", suffix: "M", art: "ffxiv/alpaca"),
+    (key: 9, title: "Repair", suffix: "N", art: "ffxiv/repair"),
+    (key: 10, title: "Saddlebag", suffix: "O", art: "ffxiv/saddlebag"),
+    (key: 11, title: "Camera Mode", suffix: "V", art: "ffxiv/camera"),
+    (key: 13, title: "Timers", suffix: "R", art: "ffxiv/timers"),
+    (key: 14, title: "Emotes", suffix: "U", art: "ffxiv/emotes")
+  ]
+  LogUtilities* = [
+    (key: 2, title: "Crafting Log", suffix: "P", art: "ffxiv/crafting-log"),
+    (key: 3, title: "Gathering Log", suffix: "Q", art: "ffxiv/gathering-log"),
+    (key: 4, title: "Challenge Log", suffix: "S", art: "ffxiv/challenge-log"),
+    (key: 6, title: "Wondrous Tails", suffix: "T", art: "ffxiv/tails"),
+    (key: 7, title: "Currency", suffix: "X", art: "ffxiv/currency")
+  ]
+  MoreUtilities* = [
+    (key: 6, title: "Sprint", suffix: "W", art: "ffxiv/sprint"),
+    (key: 7, title: "Maelstrom Ticket", suffix: "Y", art: "ffxiv/ticket"),
+    (key: 8, title: "Change Pose", suffix: "Z", art: "ffxiv/pose")
+  ]
 
   HudLayoutChords* = [
     "Ctrl+Alt+Shift+1",
@@ -127,6 +152,7 @@ const
     "ffxiv/menu", "ffxiv/start", "ffxiv/dashboard",
     "ffxiv/jobs-menu", "ffxiv/jobs-healer", "ffxiv/jobs-melee", "ffxiv/jobs-ranged", "ffxiv/jobs-crafter",
     "ffxiv/dash-menu", "ffxiv/links-menu", "ffxiv/tools-menu",
+    "ffxiv/huds-menu", "ffxiv/logs-menu", "ffxiv/more-menu",
     "ffxiv/hud-1", "ffxiv/hud-2", "ffxiv/hud-3", "ffxiv/hud-4",
     "ffxiv/job-sge", "ffxiv/job-whm", "ffxiv/job-sch", "ffxiv/job-ast",
     "ffxiv/job-pld", "ffxiv/job-war", "ffxiv/job-drk", "ffxiv/job-gnb",
@@ -147,10 +173,9 @@ proc ffxivArtworkNames*(): seq[string] =
   ## List every artwork asset name required by the FFXIV Stream Deck menu hierarchy.
   for name in FfxivStaticArtwork:
     result.add(name)
-  result.add(FfxivMcpPrefix)
-  result.add(FfxivMcpPrefix & "-ready")
-  result.add(FfxivMcpPrefix & "-running")
-  result.add(FfxivMcpPrefix & "-unavailable")
+  for button in MainUtilities: result.add(button.art)
+  for button in LogUtilities: result.add(button.art)
+  for button in MoreUtilities: result.add(button.art)
 
 proc ffxivDashTabCommand*(hash: string): string =
   ## Build the xdg-open command that opens the FFXIV dashboard directly to a specific tab.
@@ -161,19 +186,19 @@ proc staticFace(key: int, title: string, action: JsonNode, image: string): JsonN
   %*{"key": key, "title": title, "action": action,
     "visual": {"image": image, "showTitle": false}}
 
-proc statefulMcpFace(key: int, artwork: Table[string, string]): JsonNode =
-  ## Construct the single live-status FFXIV MCP toggle button face.
-  %*{"key": key, "title": "FFXIV MCP", "customLogic": true,
-    "action": {"kind": "ffxivMcp"},
-    "visual": {
-      "image": artwork[FfxivMcpPrefix],
-      "showTitle": false,
-      "states": {
-        "running": artwork[FfxivMcpPrefix & "-running"],
-        "ready": artwork[FfxivMcpPrefix & "-ready"],
-        "unavailable": artwork[FfxivMcpPrefix & "-unavailable"]
-      }
-    }}
+proc addUtilities(deck: JsonNode, buttons: openArray[tuple[key: int, title, suffix, art: string]],
+    artwork: Table[string, string], bindingsReady: bool) =
+  ## Keep new slots inert during the game-side keybind migration.
+  for button in buttons:
+    let action = if bindingsReady:
+      %*{"kind": "hotkey", "keys": [UtilityPrefix & button.suffix], "window": FfxivWindowClass}
+    else:
+      %*{"kind": "none"}
+    let face = staticFace(button.key, button.title, action, artwork[button.art])
+    if not bindingsReady:
+      face["title"] = %("Pending " & button.title)
+      face["visual"]["showTitle"] = %true
+    deck.add(face)
 
 proc hudFace(key, layoutNum: int, artwork: Table[string, string]): JsonNode =
   ## Construct a native FFXIV HUD layout hotkey button guarded by the FFXIV window class.
@@ -225,17 +250,6 @@ proc findMenu(menus: JsonNode, id: string): JsonNode =
       return menu
   nil
 
-proc hasLegacyMcpButtons(toolsMenu: JsonNode): bool =
-  ## Detect older FFXIV Tools menus that used separate Restart/Start/Stop commands.
-  if toolsMenu.isNil:
-    return false
-  for btn in toolsMenu{"deck"}.getElems():
-    let cmd = btn{"action"}{"command"}.getStr()
-    if "systemctl --user restart ffxiv-mcp.service" in cmd or
-        "systemctl --user start ffxiv-mcp.service" in cmd:
-      return true
-  false
-
 proc hasMultiStepJobHotkeys(menus: JsonNode): bool =
   ## Detect earlier 2-step job sequences so upgrading migrates them to strictly 1-to-1 chords.
   for id in [FfxivJobsMenuId, FfxivHealerMenuId, FfxivMeleeMenuId, FfxivRangedMenuId, FfxivCrafterMenuId]:
@@ -259,14 +273,13 @@ proc buildJobRoleMenu(id, title: string,
   %*{"id": id, "title": title, "mixer": [], "deck": deck}
 
 proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
-    homeDir = "/home/monofuel", refresh = false): JsonNode =
-  ## Upgrade Games key 2 to the FFXIV submenu hierarchy with Start, HUD 1-4, Jobs, live MCP toggle, Dash, Links, and Tools.
+    homeDir = "/home/monofuel", refresh = false, bindingsReady = true): JsonNode =
+  ## Install the utility layout and preserve other workflows and the existing role chords.
   result = parseJson($source)
   let
     games = findMenu(result["menus"], FfxivGamesMenuId)
     existingFfxiv = findMenu(result["menus"], FfxivMenuId)
     existingJobs = findMenu(result["menus"], FfxivJobsMenuId)
-    existingTools = findMenu(result["menus"], FfxivToolsMenuId)
   if games.isNil:
     raise newException(ValueError, "Games menu is missing.")
 
@@ -281,8 +294,12 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
       if act != ffxivMenuAction and act != legacyFfxivAction and act{"kind"}.getStr() != "none":
         raise newException(ValueError, "Games key 2 is occupied by an unrelated action; refusing to replace it.")
 
-  let needsUpgrade = existingFfxiv.isNil or existingJobs.isNil or
-    hasLegacyMcpButtons(existingTools) or hasMultiStepJobHotkeys(result["menus"]) or refresh
+  let
+    pending = not existingFfxiv.isNil and
+      buttonAt(result, FfxivMenuId, "deck", 6)["title"].getStr() == "Pending Teleport"
+    needsUpgrade = existingFfxiv.isNil or existingJobs.isNil or
+      findMenu(result["menus"], FfxivHudsMenuId).isNil or
+      hasMultiStepJobHotkeys(result["menus"]) or refresh or (pending and bindingsReady)
   if not needsUpgrade:
     if keySlot < 0 or games["deck"][keySlot]{"action"} != ffxivMenuAction:
       raise newException(ValueError, "An unrelated FFXIV menu already exists.")
@@ -300,19 +317,30 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
   ffxivDeck.add(parseJson($home))
   ffxivDeck.add(staticFace(2, "Start FFXIV", %*{"kind": "ffxiv"}, artwork["ffxiv/start"]))
   ffxivDeck.add(menuLinkFace(3, "Jobs", FfxivJobsMenuId, artwork["ffxiv/jobs-menu"]))
-  ffxivDeck.add(menuLinkFace(4, "Dash Tabs", FfxivDashMenuId, artwork["ffxiv/dash-menu"]))
+  ffxivDeck.add(menuLinkFace(4, "More", FfxivMoreMenuId, artwork["ffxiv/more-menu"]))
   ffxivDeck.add(parseJson($toggle))
-  ffxivDeck.add(hudFace(6, 1, artwork))
-  ffxivDeck.add(hudFace(7, 2, artwork))
-  ffxivDeck.add(hudFace(8, 3, artwork))
-  ffxivDeck.add(hudFace(9, 4, artwork))
-  ffxivDeck.add(statefulMcpFace(10, artwork))
-  ffxivDeck.add(commandFace(11, "Dashboard", "xdg-open " & FfxivDashBaseUrl, artwork["ffxiv/dashboard"]))
-  ffxivDeck.add(commandFace(12, "Quests", ffxivDashTabCommand("quests"), artwork["ffxiv/quests"]))
-  ffxivDeck.add(menuLinkFace(13, "Links", FfxivLinksMenuId, artwork["ffxiv/links-menu"]))
-  ffxivDeck.add(menuLinkFace(14, "Tools", FfxivToolsMenuId, artwork["ffxiv/tools-menu"]))
+  ffxivDeck.addUtilities(MainUtilities, artwork, bindingsReady)
+  ffxivDeck.add(menuLinkFace(12, "Logs", FfxivLogsMenuId, artwork["ffxiv/logs-menu"]))
   ffxivDeck.add(backFace(15))
   upsertMenu(result["menus"], %*{"id": FfxivMenuId, "title": "FFXIV", "mixer": [], "deck": ffxivDeck})
+
+  let
+    logs = %*[home, toggle, backFace(15)]
+    huds = %*[home, toggle, backFace(15)]
+    more = %*[home, toggle, backFace(15)]
+  logs.addUtilities(LogUtilities, artwork, bindingsReady)
+  upsertMenu(result["menus"], %*{"id": FfxivLogsMenuId, "title": "FFXIV Logs", "mixer": [], "deck": logs})
+  for index, key in [2, 3, 4, 6]:
+    huds.add(hudFace(key, index + 1, artwork))
+  upsertMenu(result["menus"], %*{"id": FfxivHudsMenuId, "title": "FFXIV HUDs", "mixer": [], "deck": huds})
+  more.add(menuLinkFace(2, "HUDs", FfxivHudsMenuId, artwork["ffxiv/huds-menu"]))
+  more.add(commandFace(3, "Dashboard", "xdg-open " & FfxivDashBaseUrl, artwork["ffxiv/dashboard"]))
+  more.add(menuLinkFace(4, "Dash Tabs", FfxivDashMenuId, artwork["ffxiv/dash-menu"]))
+  more.addUtilities(MoreUtilities, artwork, bindingsReady)
+  more.add(commandFace(9, "Quests", ffxivDashTabCommand("quests"), artwork["ffxiv/quests"]))
+  more.add(menuLinkFace(13, "Links", FfxivLinksMenuId, artwork["ffxiv/links-menu"]))
+  more.add(menuLinkFace(14, "Tools", FfxivToolsMenuId, artwork["ffxiv/tools-menu"]))
+  upsertMenu(result["menus"], %*{"id": FfxivMoreMenuId, "title": "FFXIV More", "mixer": [], "deck": more})
 
   # Jobs hub submenu: each role button opens its submenu and fires 1 single Bar 9 copy chord.
   var jobsDeck = newJArray()
@@ -353,10 +381,9 @@ proc installFfxivMenu*(source: JsonNode, artwork: Table[string, string],
   linksDeck.add(backFace(15))
   upsertMenu(result["menus"], %*{"id": FfxivLinksMenuId, "title": "FFXIV Links", "mixer": [], "deck": linksDeck})
 
-  # Tools submenu with single live-status FFXIV MCP toggle + local directories.
+  # Local directories.
   var toolsDeck = newJArray()
   toolsDeck.add(parseJson($home))
-  toolsDeck.add(statefulMcpFace(2, artwork))
   toolsDeck.add(commandFace(3, "Config Dir", "xdg-open " & homeDir & "/.xlcore/ffxivConfig",
     artwork["ffxiv/config-dir"]))
   toolsDeck.add(commandFace(4, "Logs Dir", "xdg-open " & homeDir & "/.xlcore/logs",

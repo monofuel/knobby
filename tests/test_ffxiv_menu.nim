@@ -71,7 +71,7 @@ suite "FFXIV submenu hierarchy":
     check controlVisualState("ffxivMcp", offControls) == ""
     check controlVisualState("ffxivMcp", staleControls) == "unavailable"
 
-  test "upgrades Games key 2 to FFXIV submenu with HUD 1-4, live MCP toggle, and job submenus":
+  test "upgrades Games key 2 to FFXIV submenu with single-chord utilities, HUDs, and job submenus":
     let art = sampleArtwork()
     let updated = installFfxivMenu(baseConfig(), art, homeDir = "/home/tester")
 
@@ -80,16 +80,13 @@ suite "FFXIV submenu hierarchy":
 
     check buttonAt(updated, FfxivMenuId, "deck", 2)["action"] == %*{"kind": "ffxiv"}
     check buttonAt(updated, FfxivMenuId, "deck", 3)["action"]["menu"].getStr() == FfxivJobsMenuId
-    check buttonAt(updated, FfxivMenuId, "deck", 4)["action"]["menu"].getStr() == FfxivDashMenuId
-    check buttonAt(updated, FfxivMenuId, "deck", 6)["action"] ==
+    check buttonAt(updated, FfxivMenuId, "deck", 4)["action"]["menu"].getStr() == FfxivMoreMenuId
+    check buttonAt(updated, FfxivHudsMenuId, "deck", 2)["action"] ==
       %*{"kind": "hotkey", "keys": ["Ctrl+Alt+Shift+1"], "window": FfxivWindowClass}
-    check buttonAt(updated, FfxivMenuId, "deck", 9)["action"] ==
+    check buttonAt(updated, FfxivHudsMenuId, "deck", 6)["action"] ==
       %*{"kind": "hotkey", "keys": ["Ctrl+Alt+Shift+4"], "window": FfxivWindowClass}
-    check buttonAt(updated, FfxivMenuId, "deck", 10)["action"] == %*{"kind": "ffxivMcp"}
-    check buttonAt(updated, FfxivMenuId, "deck", 10)["visual"]["states"]["ready"].getStr() ==
-      art["ffxiv/mcp-ready"]
-    check buttonAt(updated, FfxivMenuId, "deck", 13)["action"]["menu"].getStr() == FfxivLinksMenuId
-    check buttonAt(updated, FfxivMenuId, "deck", 14)["action"]["menu"].getStr() == FfxivToolsMenuId
+    check buttonAt(updated, FfxivMoreMenuId, "deck", 13)["action"]["menu"].getStr() == FfxivLinksMenuId
+    check buttonAt(updated, FfxivMoreMenuId, "deck", 14)["action"]["menu"].getStr() == FfxivToolsMenuId
 
     # Verify strictly 1-to-1 role submenu open + single Bar 8 slot chords.
     let healerMenuBtn = buttonAt(updated, FfxivJobsMenuId, "deck", 2)
@@ -120,13 +117,38 @@ suite "FFXIV submenu hierarchy":
         for btn in menu["deck"]:
           if btn["action"].hasKey("keys"):
             check btn["action"]["keys"].len == 1
+            check btn["action"]["window"].getStr() == FfxivWindowClass
             check not btn["action"].hasKey("delayMs")
 
-    check buttonAt(updated, FfxivToolsMenuId, "deck", 2)["action"] == %*{"kind": "ffxivMcp"}
+    check buttonAt(updated, FfxivToolsMenuId, "deck", 2)["action"] == %*{"kind": "none"}
     check buttonAt(updated, FfxivToolsMenuId, "deck", 3)["action"]["command"].getStr() ==
       "xdg-open /home/tester/.xlcore/ffxivConfig"
     check buttonAt(updated, FfxivToolsMenuId, "deck", 4)["action"]["command"].getStr() ==
       "xdg-open /home/tester/.xlcore/logs"
+
+  test "all 16 utilities match verified chords and remain inert until the game binds them":
+    let
+      art = sampleArtwork()
+      pending = installFfxivMenu(baseConfig(), art, bindingsReady = false)
+      active = installFfxivMenu(pending, art)
+      pages = [FfxivMenuId, FfxivLogsMenuId, FfxivMoreMenuId]
+      suffixes = ["90MNOVRU", "PQSTX", "WYZ"]
+    for index, page in pages:
+      var found = ""
+      for key in 1..15:
+        let button = buttonAt(active, page, "deck", key)
+        if button["action"]["kind"].getStr() == "hotkey":
+          let chord = button["action"]["keys"][0].getStr()
+          check chord.startsWith(UtilityPrefix)
+          found.add(chord[^1])
+          check buttonAt(pending, page, "deck", key)["action"]["kind"].getStr() == "none"
+      check found == suffixes[index]
+    check installFfxivMenu(active, art) == active
+    for menu in active["menus"]:
+      for button in menu["deck"]:
+        check button["action"]["kind"].getStr() != "ffxivMcp"
+    check buttonAt(active, FfxivMenuId, "deck", 12)["action"]["menu"].getStr() == FfxivLogsMenuId
+    check buttonAt(active, FfxivMoreMenuId, "deck", 2)["action"]["menu"].getStr() == FfxivHudsMenuId
 
   test "is idempotent, upgrades legacy v1 FFXIV menu, and refuses to clobber custom Games key 2":
     let art = sampleArtwork()
@@ -154,7 +176,7 @@ suite "FFXIV submenu hierarchy":
         kept.add(menu)
     v1["menus"] = kept
     let upgraded = installFfxivMenu(v1, art, homeDir = "/home/tester")
-    check buttonAt(upgraded, FfxivToolsMenuId, "deck", 2)["action"] == %*{"kind": "ffxivMcp"}
+    check buttonAt(upgraded, FfxivToolsMenuId, "deck", 2)["action"] == %*{"kind": "none"}
     check buttonAt(upgraded, FfxivMenuId, "deck", 3)["action"]["menu"].getStr() == FfxivJobsMenuId
 
     var occupied = baseConfig()

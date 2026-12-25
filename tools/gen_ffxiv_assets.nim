@@ -257,18 +257,6 @@ const
     ".OOOOOOOOOO."
   ]
 
-  ServerArt = [
-    ".OOOOOOOOOO.",
-    "ODGGGGGGGGDO",
-    "ODWWGGGGCCDO",
-    "ODDDDDDDDDDO",
-    "ODGGGGGGGGDO",
-    "ODWWGGGGCCDO",
-    "ODDDDDDDDDDO",
-    "ODGGGGGGGGDO",
-    "ODWWGGGGCCDO",
-    ".OOOOOOOOOO."
-  ]
 
   HealerCrossArt = [
     "....OOOO....",
@@ -416,15 +404,6 @@ const
     dimTop: false
   )
 
-type
-  ToggleStyle = object
-    suffix: string
-    theme: ButtonTheme
-    tag: string
-    ledCol: uint32
-    dim: bool
-    slash: bool
-
 proc crystalPalette(mainCol, hiCol, darkCol: uint32): Table[char, Rgb] =
   ## Build a crystal/icon palette with consistent outline and highlights.
   {
@@ -448,29 +427,6 @@ proc renderIcon(path: string, theme: ButtonTheme, art: openArray[string],
   canvas.drawSprite(art, pal, scale = scale, centerY = 23, centerX = 36)
   canvas.drawLabel(theme, line1, line2)
   canvas.saveButtonPng(path)
-
-proc renderMcpToggleIcons(dir: string) =
-  ## Render the four live-status faces for the FFXIV MCP service toggle button.
-  const Styles = [
-    ToggleStyle(suffix: "", theme: ThemeSlate, tag: "OFF", ledCol: 0x6b7280, dim: true, slash: false),
-    ToggleStyle(suffix: "-ready", theme: ThemeGreen, tag: "ON", ledCol: 0x4ade80, dim: false, slash: false),
-    ToggleStyle(suffix: "-running", theme: ThemeAmber, tag: "WAIT", ledCol: 0xfacc15, dim: false, slash: false),
-    ToggleStyle(suffix: "-unavailable", theme: ThemeSlate, tag: "ERR", ledCol: 0xef4444, dim: true, slash: true)
-  ]
-  for style in Styles:
-    let pal = {
-      'O': OutlineCol,
-      'G': if style.dim: rgb(0x636873) else: rgb(0x9ea8b8),
-      'W': if style.dim: rgb(0x8c929e) else: rgb(0xeef2f7),
-      'D': rgb(0x2d323b),
-      'C': rgb(style.ledCol)
-    }.toTable()
-    var canvas = newButtonCanvas(style.theme)
-    canvas.drawSprite(ServerArt, pal, scale = 3, centerY = 23, centerX = 36)
-    if style.slash:
-      canvas.drawSlash(16, 8, 56, 38, rgb(0xef4444), thickness = 3)
-    canvas.drawLabel(style.theme, "MCP", style.tag)
-    canvas.saveButtonPng(dir / ("mcp" & style.suffix & ".png"))
 
 proc main() =
   ## Generate all 72x72 FFXIV submenu icons into assets/ffxiv/.
@@ -510,6 +466,13 @@ proc main() =
   renderIcon(dir / "dash-menu.png", ThemeMenu, DashGridArt, slatePal, "DASH", "TABS")
   renderIcon(dir / "links-menu.png", ThemeMenu, GlobeArt, menuPal, "FFXIV", "LINKS")
   renderIcon(dir / "tools-menu.png", ThemeMenu, WrenchArt, slatePal, "FFXIV", "TOOLS")
+  renderIcon(dir / "huds-menu.png", ThemeMenu, HudFrameArt, slatePal, "HUDS")
+  renderIcon(dir / "logs-menu.png", ThemeMenu, BookArt, menuPal, "LOGS")
+  renderIcon(dir / "more-menu.png", ThemeMenu, BagArt, menuPal, "MORE")
+  renderIcon(dir / "tails.png", ThemeAmber, BookArt, amberPal, "WONDROUS", "TAILS")
+  renderIcon(dir / "ticket.png", ThemeRed, QuestArt, redPal, "MAELSTROM", "TICKET")
+  renderIcon(dir / "pose.png", ThemeCyan, StarArt, crystalPal, "CHANGE", "POSE")
+  renderIcon(dir / "camera.png", ThemeSlate, HudFrameArt, slatePal, "CAMERA", "MODE")
 
   # Core FFXIV actions and HUD layouts.
   renderIcon(dir / "start.png", ThemeGreen, PlayCrystalArt, greenPal, "START", "FFXIV")
@@ -519,8 +482,6 @@ proc main() =
   renderIcon(dir / "hud-3.png", ThemeCyan, HudFrameArt, slatePal, "HUD 3")
   renderIcon(dir / "hud-4.png", ThemeCyan, HudFrameArt, slatePal, "HUD 4")
 
-  # Live-status FFXIV MCP toggle faces.
-  renderMcpToggleIcons(dir)
 
   # Healer jobs (green).
   renderIcon(dir / "job-sge.png", ThemeGreen, NoulithArt, greenPal, "SGE")

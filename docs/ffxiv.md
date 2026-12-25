@@ -13,3 +13,54 @@ Conservative rules for Knobby's FFXIV integration (`src/knobby/ffxiv_menu.nim`, 
 
 - Use `Ctrl+Alt+Shift` with top-row digits (`1`–`0`) and letters (`A`–`Z`).
 - Do **not** use `F13`–`F24` (XKB remaps them to `XF86*` keys; FFXIV lacks `F17`/`F18`), `Shift+Numpad` (NumLock inversion), or `Ctrl+Alt+F1..F12` (Linux VT switching).
+
+## Deck layout
+
+Open **Games → FFXIV**. Home, Menu and Back stay on keys 1, 5 and 15.
+
+| Page | Keys |
+| --- | --- |
+| FFXIV | 2 Start FFXIV, 3 Jobs, 4 More, 6 Teleport, 7 Return, 8 Alpaca, 9 Repair, 10 Saddlebag, 11 Camera Mode, 12 Logs, 13 Timers, 14 Emotes |
+| Logs | 2 Crafting, 3 Gathering, 4 Challenge, 6 Wondrous Tails, 7 Currency |
+| More | 2 HUDs, 3 Dashboard, 4 Dash Tabs, 6 Sprint, 7 Maelstrom Ticket, 8 Change Pose, 9 Quests, 13 Links, 14 Tools |
+| More → HUDs | Keys 2, 3, 4 and 6 select layouts 1 through 4 |
+| Jobs | 2 Healers, 3 Tanks & Melee, 4 Ranged & Magic, 6 Craft & Gather |
+
+The dashboard service runs independently. The Tools page has Config Dir and Logs Dir.
+
+## Game-side bindings
+
+All suffixes below use Ctrl+Alt+Shift in Keybind 2. The FFXIV hotbar slot alphabet is
+`1234567890AB`. The last three slots use `0`, `A` and `B`.
+
+| Suffix | Button | FFXIV command |
+| --- | --- | --- |
+| 9 | Teleport | `HOTBAR_6_B` |
+| 0 | Return | `HOTBAR_6_A` |
+| M | Alpaca | `HOTBAR_7_6` |
+| N | Repair | `HOTBAR_6_4` |
+| O | Saddlebag | `HOTBAR_6_2` |
+| P | Crafting Log | `HOTBAR_6_1` |
+| Q | Gathering Log | `HOTBAR_6_9` |
+| R | Timers | `HOTBAR_9_9` |
+| S | Challenge Log | `HOTBAR_9_0` |
+| T | Wondrous Tails | `HOTBAR_9_6` |
+| U | Emotes | `HOTBAR_6_7` |
+| V | CameraMode | `HOTBAR_9_A` |
+| W | Sprint | `HOTBAR_10_B` |
+| X | Currency | `HOTBAR_6_0` |
+| Y | Maelstrom Ticket | `HOTBAR_6_3` |
+| Z | Change Pose | `HOTBAR_10_6` |
+
+The existing HUDs use 1–4. The role copy macros use 5–8 in Healer, Craft & Gather,
+Tanks & Melee and Ranged & Magic order. A–L select the twelve shared Bar 8 slots.
+
+The FFXIV crafter owns game configuration. Run
+`nix develop --command nim r tools/setup_ffxiv_buttons.nim --apply` after verifying
+the game bindings with FFXIV closed. The optional `--pending` mode displays the
+new utility keys with no action until the next normal apply. Applying a configuration
+returns the Deck to Home.
+
+The setup tool imports local PNGs from `~/Documents/Projects/FFXIV/ffxiv_assets/assets/`
+for jobs, travel, logs and other utilities. The repository provides original pixel
+art for navigation, HUDs, web links, Beastmaster and utilities without matching files.
