@@ -4,7 +4,8 @@ import
 
 type
   CielState* = enum
-    unknown, battery, comfyRunning, stopped, loading, draining, ready, failed, noListener
+    unknown, battery, comfyRunning, hippoBusy, lowMemory, stopped, loading, draining, ready,
+    failed, noListener
   CielCommand* = proc (command: string, args: seq[string], timeoutMs: int): string {.gcsafe.}
   CielControl* = object
     observed*: CielState
@@ -20,13 +21,18 @@ const
   SshArgs = @["-n", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
     "-o", "ConnectTimeout=2", "monofuel@" & Host]
   SshTimeout = 3500
+  MinMemAvailableKb* = 33_554_432 # 32 GiB minimum for Qwen4-35B + 262k x 2 KV + 4 GiB prefix cache.
   CheckComfy = "containers=$(docker container ls --format \"{{.Names}}\"); comfy=off; " &
     "for container in $containers; do case \"$container\" in " &
     "racha-comfyui|code_amd-comfyui-1) comfy=running ;; esac; done"
+  CheckHippo = "hippo=unknown; pgrep -x hippo_leap >/dev/null 2>&1 && hippo=running" &
+    " || { test $? = 1 && hippo=off; }"
+  CheckMem = "mem=\"\"; while read k v _; do if test \"$k\" = MemAvailable:; then mem=$v; break; fi; done < /proc/meminfo; test -n \"$mem\""
   # Keep health on loopback inside the same SSH probe. Preserve HTTP 503 drain bodies.
   Inspect = "sh -c 'set -e; cat " & Power & " " & BatteryStatus &
     "; unit=$(systemctl --user show " & Unit & " -p LoadState -p ActiveState)" &
-    "; " & CheckComfy & "; echo \"$unit\"; echo ComfyState=$comfy" &
+    "; " & CheckComfy & "; " & CheckHippo & "; " & CheckMem &
+    "; echo \"$unit\"; echo ComfyState=$comfy; echo HippoProc=$hippo; echo MemAvailableKb=$mem" &
     "; if test \"$comfy\" = off && echo \"$unit\" | grep -qx ActiveState=active; then " &
     "curl -sS --noproxy \"*\" --max-time 1 http://127.0.0.1:1235/health" &
     " || { test $? = 7 && echo refused; }; fi'"
@@ -43,28 +49,47 @@ var
 
 initLock(lock)
 
+proc parseMemAvailableKb(line: string): int64 =
+  ## Parse a MemAvailableKb probe line, or return -1 when missing or malformed.
+  const Prefix = "MemAvailableKb="
+  if not line.startsWith(Prefix): return -1
+  let raw = line[Prefix.len .. ^1]
+  if raw.len == 0 or raw.len > 15: return -1
+  for ch in raw:
+    if ch notin {'0'..'9'}: return -1
+  result = parseBiggestInt(raw)
+
 proc probeCiel*(run: CielCommand = runAudioCommand): CielState =
-  ## Require independent power and unit evidence even when the health endpoint responds.
-  let lines = run("ssh", SshArgs & Inspect, SshTimeout).strip().split('\n', maxsplit = 5)
+  ## Require independent power, unit, process, and memory evidence even when health responds.
+  let lines = run("ssh", SshArgs & Inspect, SshTimeout).strip().split('\n', maxsplit = 7)
   if lines.len == 0: return unknown
   if lines[0] == "0" or "Discharging" in lines: return battery
-  if lines.len < 5 or lines[0] != "1" or "LoadState=loaded" notin lines: return unknown
+  if lines.len < 7 or lines[0] != "1" or "LoadState=loaded" notin lines: return unknown
   if lines[4] == "ComfyState=running": return comfyRunning
   if lines[4] != "ComfyState=off": return unknown
-  if "ActiveState=inactive" in lines: return stopped
-  if "ActiveState=failed" in lines: return failed
+  let
+    hippoProc = lines[5]
+    memAvailableKb = parseMemAvailableKb(lines[6])
+  if hippoProc notin ["HippoProc=off", "HippoProc=running"] or memAvailableKb < 0:
+    return unknown
   if "ActiveState=deactivating" in lines: return draining
-  if "ActiveState=activating" in lines: return loading
-  if "ActiveState=reloading" in lines: return loading
-  if "ActiveState=active" notin lines or lines.len != 6: return unknown
-  if lines[5] == "refused": return noListener
-  let health = parseJson(lines[5])
-  case health{"state"}.getStr()
-  of "ready":
-    if health{"status"}.getStr() == "ok" and health{"loaded"}.getBool(): return ready
-  of "loading": return loading
-  of "draining": return draining
-  else: return unknown
+  if "ActiveState=activating" in lines or "ActiveState=reloading" in lines: return loading
+  if "ActiveState=active" in lines:
+    if lines.len != 8: return unknown
+    if lines[7] == "refused": return noListener
+    let health = parseJson(lines[7])
+    case health{"state"}.getStr()
+    of "ready":
+      if health{"status"}.getStr() == "ok" and health{"loaded"}.getBool(): return ready
+    of "loading": return loading
+    of "draining": return draining
+    else: return unknown
+  if "ActiveState=inactive" in lines or "ActiveState=failed" in lines:
+    if hippoProc == "HippoProc=running": return hippoBusy
+    if memAvailableKb < MinMemAvailableKb: return lowMemory
+    if "ActiveState=inactive" in lines: return stopped
+    return failed
+  return unknown
 
 proc changeCiel*(target: CielState, run: CielCommand = runAudioCommand) =
   ## Compare the requested direction again on the host, never reverse a stale press.
@@ -75,6 +100,8 @@ proc changeCiel*(target: CielState, run: CielCommand = runAudioCommand) =
     operation = if target == ready:
       "test \"$state\" = inactive || test \"$state\" = failed; " &
       checkPower & "; " & CheckComfy & "; test \"$comfy\" = off; " &
+      CheckHippo & "; test \"$hippo\" = off; " &
+      CheckMem & "; test \"$mem\" -ge " & $MinMemAvailableKb & "; " &
       "if test \"$state\" = failed; then systemctl --user reset-failed " & Unit &
       "; fi; systemctl --user --no-block start " & Unit
     else:
@@ -118,7 +145,8 @@ proc observe*(state: var CielControl, value: CielState, now: int64) =
     state.listenerDeadline = if state.observed == ready: 0'i64 else: now + ColdLoadMs
   state.observed = value
   state.observedAt = now
-  if value == state.target or value in {unknown, battery, comfyRunning, failed, noListener} or
+  if value == state.target or
+      value in {unknown, battery, comfyRunning, hippoBusy, lowMemory, failed, noListener} or
       now >= state.deadline:
     state.deadline = 0
 

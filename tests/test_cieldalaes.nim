@@ -10,6 +10,8 @@ var
   unit {.threadvar.}: string
   health {.threadvar.}: string
   comfy {.threadvar.}: string
+  hippo {.threadvar.}: string
+  memKb {.threadvar.}: string
   commands {.threadvar.}: seq[string]
 
 proc fixture(command: string, args: seq[string], timeoutMs: int): string =
@@ -17,8 +19,10 @@ proc fixture(command: string, args: seq[string], timeoutMs: int): string =
   doAssert command == "ssh" and "BatchMode=yes" in args and timeoutMs <= 3500
   if "--max-time 1 http://127.0.0.1:1235/health" in args[^1]:
     doAssert "racha-comfyui|code_amd-comfyui-1" in args[^1]
+    doAssert "pgrep -x hippo_leap" in args[^1]
+    doAssert "/proc/meminfo" in args[^1]
     if comfy == "unreachable": raise newException(OSError, "SSH unavailable")
-    let response = unit & "\nComfyState=" & comfy
+    let response = unit & "\nComfyState=" & comfy & "\nHippoProc=" & hippo & "\nMemAvailableKb=" & memKb
     return if unit.endsWith("=active"): response & "\n" & health else: response
   commands.add(args[^1])
   if "start " in args[^1]: raise newException(OSError, "start rejected")
@@ -27,6 +31,8 @@ proc fixture(command: string, args: seq[string], timeoutMs: int): string =
 suite "Cieldalaes inference":
   setup:
     comfy = "off"
+    hippo = "off"
+    memKb = "40000000"
 
   test "cold load stays amber across a 791 second startup but expires":
     var state: CielControl
@@ -101,12 +107,21 @@ suite "Cieldalaes inference":
       power = commands[0].find("test \"$ac\" = 1")
       containers = commands[0].find("racha-comfyui|code_amd-comfyui-1")
       guard = commands[0].find("test \"$comfy\" = off")
+      hippoCheck = commands[0].find("pgrep -x hippo_leap")
+      hippoGuard = commands[0].find("test \"$hippo\" = off")
+      memCheck = commands[0].find("/proc/meminfo")
+      memGuard = commands[0].find("test \"$mem\" -ge " & $MinMemAvailableKb)
       reset = commands[0].find("systemctl --user reset-failed")
       start = commands[0].find("systemctl --user --no-block start")
-    check 0 < power and power < containers and containers < guard and guard < reset and reset < start
+    check 0 < power and power < containers and containers < guard and
+      guard < hippoCheck and hippoCheck < hippoGuard and
+      hippoGuard < memCheck and memCheck < memGuard and
+      memGuard < reset and reset < start
     check cieldalaesStatus()["state"].getStr() == "unavailable"
     unit = Online & "active"
     health = Healthy
+    hippo = "running"
+    memKb = "24000000"
     pollCieldalaes(true, fixture, later)
     check controlVisualState("hippoCieldalaes", readControlStatus()) == "ready"
     requestCieldalaes()
@@ -117,6 +132,57 @@ suite "Cieldalaes inference":
     check commands[1].endsWith("--no-block stop hippo-leap-cieldalaes.service'")
     check cieldalaesStatus()["state"].getStr() == "running"
     unit = Online & "inactive"
+    hippo = "off"
+    memKb = "40000000"
     pollCieldalaes(false, fixture, later)
     check cieldalaesStatus()["state"].getStr() == "off"
     check commands.len == 2
+  test "other hippo_leap process and low RAM block starting but never block active service":
+    var state: CielControl
+    unit = Online & "inactive"
+    hippo = "running"
+    memKb = "26218484"
+    state.observe(probeCiel(fixture), 1)
+    check state.observed == hippoBusy
+    check state.face(1) == "unavailable"
+    state.press(2)
+    check not state.queued
+    check controlStatusDescription("hippoCieldalaes",
+      %*{"hippoCieldalaes": {"state": "unavailable", "observation": "hippoBusy"}}) ==
+      "Cieldalaes busy: another hippo_leap process is running."
+    unit = Online & "failed"
+    check probeCiel(fixture) == hippoBusy
+
+    hippo = "off"
+    memKb = $(MinMemAvailableKb - 1)
+    state.observe(probeCiel(fixture), 3)
+    check state.observed == lowMemory
+    check state.face(3) == "unavailable"
+    state.press(4)
+    check not state.queued
+    check controlStatusDescription("hippoCieldalaes",
+      %*{"hippoCieldalaes": {"state": "unavailable", "observation": "lowMemory"}}) ==
+      "Cieldalaes blocked: less than 32 GiB RAM available."
+
+    memKb = $MinMemAvailableKb
+    check probeCiel(fixture) == failed
+    unit = Online & "inactive"
+    check probeCiel(fixture) == stopped
+
+    hippo = "bogus"
+    check probeCiel(fixture) == unknown
+    hippo = "off"
+    memKb = "notanumber"
+    check probeCiel(fixture) == unknown
+
+    # When hippo-leap-cieldalaes.service itself is active or transitioning, its own
+    # hippo_leap process and RAM footprint must not mark it busy or block stopping.
+    hippo = "running"
+    memKb = "20000000"
+    health = Healthy
+    unit = Online & "active"
+    check probeCiel(fixture) == ready
+    unit = Online & "activating"
+    check probeCiel(fixture) == loading
+    unit = Online & "deactivating"
+    check probeCiel(fixture) == draining

@@ -849,6 +849,8 @@ proc controlStatusDescription*(action: string, controls: JsonNode): string =
       case ciel{"observation"}.getStr()
       of "comfyRunning": result = "Cieldalaes blocked by ComfyUI."
       of "battery": result = "Cieldalaes blocked on battery power."
+      of "hippoBusy": result = "Cieldalaes busy: another hippo_leap process is running."
+      of "lowMemory": result = "Cieldalaes blocked: less than 32 GiB RAM available."
       else: result = "Cieldalaes unavailable."
     else: result = "Cieldalaes unavailable (" & ciel{"observation"}.getStr("unknown") & ")."
   of "hippoTurbo":
